@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   ensureTailscaleServe,
+  parseTailnetAddresses,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
@@ -262,6 +263,20 @@ describe("tailscale", () => {
         tailnetIpv4Addresses: ["100.100.100.100"],
         httpsServeEnabled: null,
       });
+    }),
+  );
+
+  it.effect("lists this machine's addresses when it has no other peers", () =>
+    Effect.gen(function* () {
+      const addresses = yield* parseTailnetAddresses(
+        `{"BackendState":"Running","TUN":true,"Self":{"TailscaleIPs":["100.101.0.1"]},"Peer":null}`,
+      );
+      assert.deepEqual([...addresses], ["100.101.0.1"]);
+
+      const loggedOut = yield* parseTailnetAddresses(
+        `{"BackendState":"NeedsLogin","TUN":true,"Self":null,"Peer":null}`,
+      );
+      assert.equal(loggedOut.size, 0);
     }),
   );
 
