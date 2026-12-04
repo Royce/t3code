@@ -32,6 +32,13 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
   });
 
+  it("keeps a text org up to the length limit and drops other shapes", () => {
+    expect(matchedSearch("/pull-requests?org=pingdotgg")?.org).toBe("pingdotgg");
+    expect(matchedSearch(`/pull-requests?org=${"a".repeat(300)}`)?.org).toBe("a".repeat(200));
+    expect(matchedSearch("/pull-requests?org=4089")?.org).toBeUndefined();
+    expect(matchedSearch("/pull-requests?org=")?.org).toBeUndefined();
+  });
+
   it("keeps valid filters, sort, number, and ids", () => {
     expect(
       matchedSearch(
