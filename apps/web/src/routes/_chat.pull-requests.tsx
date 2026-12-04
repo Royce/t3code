@@ -70,6 +70,7 @@ export const Route = createFileRoute("/_chat/pull-requests")({
       typeof raw.q === "string" && raw.q
         ? boundPullRequestFilterText(raw.q) || undefined
         : undefined,
+    org: searchString(raw.org, 200),
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
       raw.review === "approved" ||

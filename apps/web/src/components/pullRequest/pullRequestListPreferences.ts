@@ -25,6 +25,7 @@ export interface PullRequestListPreferences {
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly host?: string | undefined;
+  readonly org?: string | undefined;
   readonly q?: string | undefined;
   readonly draft?: "only" | "hide" | undefined;
   readonly review?: NonNullable<PullRequestListFilters["review"]> | undefined;
@@ -64,6 +65,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId),
   projectId: Schema.optional(ProjectId),
   host: Schema.optional(BoundedPreference),
+  org: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
   draft: PullRequestListFilters.fields.draft,
   review: PullRequestListFilters.fields.review,
@@ -94,6 +96,7 @@ export function pullRequestListPreferences(
     ...(search.environmentId ? { environmentId: search.environmentId } : {}),
     ...(search.projectId ? { projectId: search.projectId } : {}),
     ...(search.host ? { host: boundPullRequestFilterText(search.host) } : {}),
+    ...(search.org ? { org: boundPullRequestFilterText(search.org) } : {}),
     ...(search.q ? { q: boundPullRequestFilterText(search.q) } : {}),
     ...(search.draft ? { draft: search.draft } : {}),
     ...(search.review ? { review: search.review } : {}),
