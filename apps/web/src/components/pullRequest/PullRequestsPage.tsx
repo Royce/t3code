@@ -35,6 +35,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from
 import {
   collectPullRequestListFacets,
   narrowPullRequestsToFilters,
+  pullRequestProjectInOrg,
   mergePullRequestDiffStats,
   pullRequestDiffStatKey,
   pullRequestEntryKey,
@@ -222,6 +223,8 @@ export function PullRequestsPage() {
     scopedProjectId,
     scopedProject,
     scopedProjects,
+    orgs,
+    scopedOrg,
     selectedProject,
     queryEnvironmentIds,
     environmentQueries,
@@ -286,6 +289,7 @@ export function PullRequestsPage() {
           ...(next.projectId ? { projectId: next.projectId } : {}),
           ...(next.environmentId ? { environmentId: next.environmentId } : {}),
           ...(next.host ? { host: next.host } : {}),
+          ...(next.org ? { org: next.org } : {}),
           ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
           ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
           ...(next.selectedEnvironmentId
@@ -621,6 +625,7 @@ export function PullRequestsPage() {
       state: search.state,
       projectId: scopedProjectId,
       host: search.host,
+      org: scopedOrg,
     });
     return entries.length === 0 ? null : { ...loaded.data, entries };
   })();
@@ -1333,6 +1338,7 @@ export function PullRequestsPage() {
             search.state !== "open" ||
             search.involvement !== "all" ||
             scopedProjectId !== undefined ||
+            scopedOrg !== undefined ||
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
@@ -1459,6 +1465,15 @@ export function PullRequestsPage() {
       server={scopedEnvironmentId ?? undefined}
       serverOptions={serverMenuOptions}
       onServer={(server) => updateListScope({ environmentId: server, projectId: undefined })}
+      org={scopedOrg}
+      orgs={orgs}
+      onOrg={(org) =>
+        updateListScope(
+          scopedProject === undefined || pullRequestProjectInOrg(scopedProject, org)
+            ? { org }
+            : { org, projectId: undefined },
+        )
+      }
       projects={scopedProjects}
       projectId={scopedProjectId}
       projectEnvironmentId={scopedProject?.environmentId}

@@ -12,6 +12,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import {
+  Building2Icon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleSlashIcon,
@@ -159,6 +160,7 @@ export function PullRequestSearchInput({
 const ALL_PROJECTS_VALUE = "all";
 const ALL_HOSTS_VALUE = "";
 const ALL_SERVERS_VALUE = "";
+const ALL_ORGS_VALUE = "";
 const UNFILTERED_VALUE = "all";
 /** Project ids are unique only within an environment. */
 export const pullRequestProjectKey = (project: {
@@ -561,6 +563,9 @@ export function PullRequestFiltersMenu({
   server,
   serverOptions,
   onServer,
+  org,
+  orgs,
+  onOrg,
   projects,
   projectId,
   projectEnvironmentId,
@@ -585,6 +590,9 @@ export function PullRequestFiltersMenu({
   server: EnvironmentId | undefined;
   serverOptions: ReadonlyArray<PullRequestFilterOption<string>>;
   onServer: (server: EnvironmentId | undefined) => void;
+  org: string | undefined;
+  orgs: ReadonlyArray<string>;
+  onOrg: (org: string | undefined) => void;
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   projectId: ProjectId | undefined;
   projectEnvironmentId: EnvironmentId | undefined;
@@ -599,6 +607,7 @@ export function PullRequestFiltersMenu({
     involvement !== "all",
     host,
     server,
+    org,
     projectId,
     filters.draft,
     filters.review,
@@ -637,6 +646,10 @@ export function PullRequestFiltersMenu({
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
           : {}),
       })),
+  ];
+  const orgOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
+    { value: ALL_ORGS_VALUE, label: gt`All organizations`, Icon: LayersIcon },
+    ...orgs.map((name) => ({ value: name, label: name, Icon: Building2Icon })),
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
@@ -724,6 +737,14 @@ export function PullRequestFiltersMenu({
           </>
         ) : null}
         <MenuSeparator />
+        {orgs.length > 1 || org !== undefined ? (
+          <PullRequestFilterRadioSubmenu
+            label={gt({ context: "pull request filter" })`Organization`}
+            value={org ?? ALL_ORGS_VALUE}
+            options={orgOptions}
+            onChange={(next) => onOrg(next === ALL_ORGS_VALUE ? undefined : next)}
+          />
+        ) : null}
         <PullRequestFilterRadioSubmenu
           label={gt({ context: "pull request filter" })`Project`}
           value={projectValue}
