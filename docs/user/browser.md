@@ -19,6 +19,16 @@ Configure defaults in **Settings → Browser**:
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
 - **Links & search**: Configure **Open links in** and **Search engine**.
 
+## Pop a browser tab out into its own window (beta)
+
+In the desktop app, enable **Settings → Labs → Browser pop-out windows**. Then choose **Open in its own window** in the browser toolbar. The page moves as it is: form text, scroll position, and running scripts carry on.
+
+- To bring the tab back, choose **Return to the thread's panel** in its window, or **Bring back here** in the panel. Closing the window also returns the tab.
+- The window stays open when you switch threads. It closes with the tab and with the main window.
+- With this setting on, [thread windows](./thread-sidebar.md#pop-a-thread-out-into-its-own-window-beta) show their browser tabs too.
+- The pointer that shows where an agent is clicking does not appear while this setting is on.
+- Changing the setting reloads open browser tabs.
+
 ## Pick elements, annotate, and record
 
 - **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.

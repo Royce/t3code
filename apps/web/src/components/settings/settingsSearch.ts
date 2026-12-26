@@ -600,6 +600,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "browser-popout-windows",
+    title: msg("Browser pop-out windows"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta popout pop out detach floating browser preview tab window monitor")],
+    desktopOnly: true,
+  },
 
   {
     id: "open-threads-at-last-user-message",

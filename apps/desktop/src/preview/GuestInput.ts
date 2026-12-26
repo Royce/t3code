@@ -2,6 +2,9 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { webContents as electronWebContents } from "electron";
+
+import { isPreviewView, previewAppPage } from "./PreviewViews.ts";
 
 import trackCompositionScript from "./trackComposition.js?raw";
 import saveHostFocusScript from "./saveHostFocus.js?raw";
@@ -148,11 +151,33 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
 export const trackHostComposition = (host: Electron.WebContents) =>
   host.executeJavaScript(trackCompositionScript);
 
+/**
+ * A press focuses a main-owned view, which takes the keyboard from the field the user types in.
+ * That field stays its own page's active element, so giving the page focus back is enough.
+ */
+const sendViewPointerPress = async (
+  view: Electron.WebContents,
+  dispatch: () => Promise<unknown>,
+) => {
+  const typingIn = electronWebContents.getFocusedWebContents();
+  if (!typingIn || typingIn === view) return dispatch();
+  const appPage = previewAppPage(view);
+  if (typingIn === appPage) {
+    await appPage.executeJavaScript(saveHostFocusScript.replace("__guestId__", "null"));
+  }
+  try {
+    return await dispatch();
+  } finally {
+    if (!typingIn.isDestroyed() && view.isFocused()) typingIn.focus();
+  }
+};
+
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
   dispatch: () => Promise<unknown>,
 ) => {
+  if (isPreviewView(webContents)) return sendViewPointerPress(webContents, dispatch);
   const host = webContents.hostWebContents;
   if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.

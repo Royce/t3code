@@ -4,9 +4,12 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 
 import type { ComposerImageAttachment } from "~/composerDraftStore";
+import { usePreviewPopout } from "~/threadPopoutStore";
+import { useThreadPreviewState } from "~/previewStateStore";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentScope } from "~/state/session";
 
+import { PoppedOutPreviewState } from "../ThreadPopoutHost";
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
 
@@ -33,6 +36,8 @@ export function PreviewPanel({
   const available = usePreviewAvailable(threadRef.environmentId);
   const gt = useGT();
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+  const activeTabId = useThreadPreviewState(threadRef).activeTabId;
+  const popout = usePreviewPopout(threadRef, tabId ?? activeTabId);
   if (!canOperatePreview || !available) {
     return (
       <PreviewPanelShell mode={mode}>
@@ -43,6 +48,14 @@ export function PreviewPanel({
               : gt`Pair this client again with preview access to control browser previews.`}
           </p>
         </div>
+      </PreviewPanelShell>
+    );
+  }
+
+  if (popout && mode !== "window") {
+    return (
+      <PreviewPanelShell mode={mode}>
+        <PoppedOutPreviewState popout={popout} />
       </PreviewPanelShell>
     );
   }

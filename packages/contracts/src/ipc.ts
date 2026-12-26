@@ -1000,6 +1000,37 @@ export const DesktopPreviewRegisterWebviewInputSchema = Schema.Struct({
   webContentsId: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
+/** Where a main-owned browser tab goes, in CSS pixels of the window that shows it. */
+export const DesktopPreviewViewPlacementSchema = Schema.Struct({
+  /** The pop-out window's name, or null for the main window. */
+  popout: Schema.NullOr(Schema.String),
+  /** `parked` keeps a page that is off screen drawing, for captures. */
+  state: Schema.Literals(["shown", "parked", "hidden"]),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Schema.Finite.check(Schema.isGreaterThan(0)),
+  height: Schema.Finite.check(Schema.isGreaterThan(0)),
+  /** Drawn size over layout size. */
+  scale: Schema.Finite.check(Schema.isGreaterThan(0)),
+  cornerRadius: Schema.Finite,
+  zIndex: Schema.Finite,
+});
+export type DesktopPreviewViewPlacement = typeof DesktopPreviewViewPlacementSchema.Type;
+
+export const DesktopPreviewOpenViewInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  partition: Schema.String,
+  url: Schema.String,
+});
+
+export const DesktopPreviewPlaceViewInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  placement: DesktopPreviewViewPlacementSchema,
+});
+
+/** What the app page cannot see for itself, because a main-owned tab is not in its document. */
+export type DesktopPreviewViewEvent = "focus" | "blur" | "press";
+
 export const DesktopPreviewNavigateInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   url: Schema.String,
@@ -1411,6 +1442,13 @@ export interface DesktopPreviewBridge {
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
   registerWebview: (tabId: string, webContentsId: number) => Promise<void>;
+  /** Makes the tab's page as a view the desktop app owns, which can move between windows live. Returns the page's id. */
+  openView: (tabId: string, partition: string, url: string) => Promise<number | null>;
+  placeView: (tabId: string, placement: DesktopPreviewViewPlacement) => Promise<void>;
+  focusView: (tabId: string) => Promise<void>;
+  /** A picture of the page to show while the app's own UI has to cover the view. */
+  captureView: (tabId: string) => Promise<string | null>;
+  onViewEvent: (listener: (tabId: string, event: DesktopPreviewViewEvent) => void) => () => void;
   navigate: (tabId: string, url: string) => Promise<void>;
   goBack: (tabId: string) => Promise<void>;
   goForward: (tabId: string) => Promise<void>;

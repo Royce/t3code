@@ -22,6 +22,7 @@ import {
   type DesktopPreviewRecordingInputEvent,
   type DesktopPreviewScreenshotArtifact,
   type DesktopPreviewTabDefaults,
+  type DesktopPreviewViewPlacement,
 } from "@t3tools/contracts/ipc";
 import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
@@ -66,6 +67,14 @@ import {
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
+import {
+  applyPreviewZoom,
+  closePreviewView,
+  isPreviewView,
+  placePreviewView,
+  previewAppPage,
+  previewViewWindow,
+} from "./PreviewViews.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -487,6 +496,10 @@ export const previewWindowOpenAction = (details: {
     ? "new-tab"
     : "navigate";
 };
+
+/** The page stays on screen until its picture is ready, so a menu waits under it this long at most. */
+const COVERED_VIEW_CAPTURE_TIMEOUT = "400 millis";
+const COVERED_VIEW_JPEG_QUALITY = 90;
 
 const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
   input.type === "keyDown" &&
@@ -950,7 +963,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const wc = webContents.fromId(tab.webContentsId);
     if (!wc || wc.isDestroyed()) return;
     yield* attempt({ operation: "assertTabZoom", tabId, webContentsId: wc.id }, () =>
-      wc.setZoomFactor(tab.zoomFactor),
+      applyPreviewZoom(wc, tab.zoomFactor),
     ).pipe(Effect.ignore);
   });
 
@@ -1666,7 +1679,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      const host = wc.hostWebContents;
+      const host = previewAppPage(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1695,7 +1708,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             forwarded.command === "thread.copyReference"
           ) {
             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
-            host.focus();
+            (previewViewWindow(wc)?.webContents ?? host).focus();
           }
           host.send(MENU_ACTION_CHANNEL, forwarded.command);
         }
@@ -1718,7 +1731,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
     };
     const pageUnhandledShortcut = (_event: unknown, rawKeys?: unknown): void => {
-      const host = wc.hostWebContents;
+      const host = previewAppPage(wc);
       if (!host || host.isDestroyed() || !holdsKeyboardFocus(wc)) return;
       const keys = decodePageShortcutKeys(rawKeys);
       if (Option.isNone(keys)) return;
@@ -1906,6 +1919,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     return yield* withTabLifecycleLock(tabId, createTabUnlocked(tabId, defaults));
   });
 
+  const closeOwnedView = (webContentsId: number) => {
+    const contents = webContents.fromId(webContentsId);
+    if (contents) closePreviewView(contents);
+  };
+
   const closeTabUnlocked = Effect.fn("PreviewManager.closeTabUnlocked")(function* (tabId: string) {
     if (!(yield* SynchronizedRef.get(tabsRef)).has(tabId)) return;
     clearPendingRecording(tabId);
@@ -1945,6 +1963,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         ],
         { concurrency: 2, discard: true },
       );
+      closeOwnedView(closedTab.webContentsId);
     }
     const updatedAt = yield* currentIso;
     const closed: PreviewTabState = {
@@ -2002,8 +2021,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (
       !wc ||
       wc.isDestroyed() ||
-      wc.getType() !== "webview" ||
-      (Option.isSome(mainWindow) && wc.hostWebContents !== mainWindow.value.webContents)
+      (wc.getType() !== "webview" && !isPreviewView(wc)) ||
+      (Option.isSome(mainWindow) && previewAppPage(wc) !== mainWindow.value.webContents)
     ) {
       return yield* new PreviewWebContentsNotFoundError({ tabId, webContentsId });
     }
@@ -2035,6 +2054,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         ],
         { concurrency: 3, discard: true },
       );
+      closeOwnedView(replacedWebContentsId);
     }
     const currentTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
     if (
@@ -2046,7 +2066,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     // Restore the tab's zoom before publishing the guest so it never paints at inherited app zoom.
     yield* attempt({ operation: "registerWebview.restoreZoomFactor", tabId, webContentsId }, () =>
-      wc.setZoomFactor(currentTab.zoomFactor),
+      applyPreviewZoom(wc, currentTab.zoomFactor),
     );
     // Restore the effective mute before publishing the guest.
     yield* attempt({ operation: "registerWebview.restoreAudioMuted", tabId, webContentsId }, () =>
@@ -2239,6 +2259,67 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
+  /** Gives the tab a page of its own that `create` makes, unless it already has a live one. Returns its id. */
+  const openView = Effect.fn("PreviewManager.openView")(function* (
+    tabId: string,
+    url: string,
+    create: () => Electron.WebContentsView,
+  ) {
+    const expectedGeneration = tabLifecycleGenerations.get(tabId);
+    return yield* withTabLifecycleLock(
+      tabId,
+      Effect.gen(function* () {
+        const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+        if (!tab) return yield* new PreviewTabNotFoundError({ tabId });
+        const current =
+          tab.webContentsId === null ? undefined : webContents.fromId(tab.webContentsId);
+        if (current && !current.isDestroyed() && isPreviewView(current)) return current.id;
+        const { webContents: wc } = yield* attempt({ operation: "openView.create", tabId }, create);
+        // The load starts the page's renderer, and a debugger session answers nothing before that.
+        runFork(
+          attemptPromise({ operation: "openView.loadURL", tabId, webContentsId: wc.id }, () =>
+            wc.loadURL(url),
+          ).pipe(Effect.ignore),
+        );
+        yield* prepareWebview(wc);
+        yield* registerWebviewUnlocked(tabId, wc.id, expectedGeneration).pipe(
+          Effect.onError(() => Effect.sync(() => closePreviewView(wc))),
+        );
+        return wc.id;
+      }),
+    );
+  });
+
+  const placeView = Effect.fn("PreviewManager.placeView")(function* (
+    tabId: string,
+    window: BrowserWindow,
+    placement: DesktopPreviewViewPlacement,
+  ) {
+    const wc = yield* requireWebContents(tabId);
+    const { scaleChanged } = yield* attempt(
+      { operation: "placeView", tabId, webContentsId: wc.id },
+      () => placePreviewView(wc, window, placement),
+    );
+    if (scaleChanged) yield* assertTabZoom(tabId);
+  });
+
+  const captureView = Effect.fn("PreviewManager.captureView")(function* (tabId: string) {
+    const wc = yield* requireWebContents(tabId);
+    return yield* attemptPromise(
+      { operation: "captureView", tabId, webContentsId: wc.id },
+      async () => {
+        const image = await wc.capturePage();
+        return image.isEmpty()
+          ? null
+          : `data:image/jpeg;base64,${image.toJPEG(COVERED_VIEW_JPEG_QUALITY).toString("base64")}`;
+      },
+    ).pipe(
+      Effect.timeoutOption(COVERED_VIEW_CAPTURE_TIMEOUT),
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
+  });
+
   /**
    * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
    * Runs before the navigation starts: Chromium does not deliver a terminate once one is pending.
@@ -2349,6 +2430,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
   });
 
+  const focusView = (tabId: string) => withWebContents("focusView", tabId, (wc) => wc.focus());
   const goBack = (tabId: string) =>
     leavePage("goBack", tabId, (wc) => {
       if (canGoBack(wc)) wc.navigationHistory.goBack();
@@ -2670,7 +2752,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       const wc = webContents.fromId(tab.webContentsId);
       if (wc && !wc.isDestroyed()) {
         yield* attempt({ operation: "applyZoom", tabId, webContentsId: wc.id }, () =>
-          wc.setZoomFactor(next),
+          applyPreviewZoom(wc, next),
         );
       }
     }
@@ -3585,7 +3667,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
         );
         const wc = yield* requireWebContents(tabId);
-        const requestWebContents = wc.hostWebContents;
+        const requestWebContents = previewAppPage(wc);
         if (requestWebContents === null) {
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
@@ -3955,10 +4037,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     readArtifact,
     updateAnnotationVoice,
     prepareWebview,
+    openView,
+    placeView,
+    captureView,
     reapplyZoom,
     refresh,
     stopLoading,
     registerWebview,
+    focusView,
     resetZoom: (tabId: string) => applyZoom(tabId, () => DEFAULT_ZOOM_FACTOR),
     setZoomFactor: (tabId: string, zoomFactor: number) =>
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
@@ -4172,6 +4258,18 @@ export class PreviewManager extends Context.Service<
       webContentsId: number,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
+    readonly openView: (
+      tabId: string,
+      url: string,
+      create: () => Electron.WebContentsView,
+    ) => Effect.Effect<number, PreviewManagerError>;
+    readonly placeView: (
+      tabId: string,
+      window: BrowserWindow,
+      placement: DesktopPreviewViewPlacement,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly focusView: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly captureView: (tabId: string) => Effect.Effect<string | null, PreviewManagerError>;
     readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goBack: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goForward: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
@@ -4352,6 +4450,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     closeTab: operations.closeTab,
     registerWebview: operations.registerWebview,
     prepareWebview: operations.prepareWebview,
+    openView: operations.openView,
+    placeView: operations.placeView,
+    focusView: operations.focusView,
+    captureView: operations.captureView,
     navigate: operations.navigate,
     goBack: operations.goBack,
     goForward: operations.goForward,

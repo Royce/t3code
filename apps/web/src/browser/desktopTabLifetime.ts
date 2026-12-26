@@ -6,9 +6,11 @@ import { previewBridge } from "~/components/preview/previewBridge";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentShell } from "~/state/shell";
 import { environmentThreadShells } from "~/state/threads";
+import { useThreadPopoutStore } from "~/threadPopoutStore";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
 import { stopBrowserRecording } from "./browserRecording";
+import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 interface DesktopTabLease {
   references: number;
@@ -81,7 +83,12 @@ export async function toggleDesktopTabDevTools(
 
 export function closeThreadDevTools(threadRef: ScopedThreadRef): void {
   const threadKey = scopedThreadKey(threadRef);
+  const { byTabId } = useBrowserSurfaceStore.getState();
+  const { popouts } = useThreadPopoutStore.getState();
   for (const [tabId, entry] of devToolsTabs) {
+    // A tab in its own window outlives the panel.
+    const host = byTabId[tabId]?.host;
+    if (popouts.some((popout) => popout.kind === "preview" && popout.window === host)) continue;
     if (entry.threadKey === threadKey) closeDevTools(tabId);
   }
 }

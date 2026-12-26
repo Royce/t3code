@@ -16,6 +16,7 @@ import {
 import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
+import { useOwnedBrowserViews } from "~/browser/ownedBrowserView";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
@@ -129,6 +130,7 @@ function BrowserMiniPlayer({
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+  const pageOnTop = useOwnedBrowserViews() && !serverTab;
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||
@@ -189,6 +191,7 @@ function BrowserMiniPlayer({
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
       recording={recording}
+      pageOnTop={pageOnTop}
       onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
         canPopOut ? (
@@ -260,7 +263,7 @@ function BrowserMiniPlayer({
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent
               layoutVersion={`${frame.x}:${frame.y}`}
-              className="absolute inset-0"
+              className={pageOnTop ? "absolute inset-x-1.5 top-10 bottom-1.5" : "absolute inset-0"}
             />
             {loadFailed ? (
               <div className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]">
@@ -351,6 +354,7 @@ function MiniPlayerShell({
   onOpenInPanel,
   pillActions,
   recording = false,
+  pageOnTop = false,
   cornerRadius = frameCornerRadius,
   children,
 }: {
@@ -362,6 +366,8 @@ function MiniPlayerShell({
   readonly onOpenInPanel: (() => void) | undefined;
   readonly pillActions?: ReactNode;
   readonly recording?: boolean;
+  /** The page covers whatever is drawn over it, so the controls stay open in a strip above it. */
+  readonly pageOnTop?: boolean;
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
 }) {
@@ -519,9 +525,9 @@ function MiniPlayerShell({
         >
           <div
             ref={handleRef}
-            data-pill-open={pillOpen ? "" : undefined}
+            data-pill-open={pillOpen || pageOnTop ? "" : undefined}
             className="group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
-            style={{ right: pillInset, top: pillInset }}
+            style={pageOnTop ? { right: 4, top: 4 } : { right: pillInset, top: pillInset }}
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}
