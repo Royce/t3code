@@ -85,6 +85,11 @@ export function placePreviewView(
   hosted.window = window;
   hosted.placement = placement;
 
+  const scaleGrowth = placement.scale / (previous?.scale ?? 1);
+  // Bounds that grow before the zoom does give the page a huge viewport for a moment, and a page
+  // that fits in it loses its scroll position. The caller sets the exact zoom afterwards.
+  if (scaleGrowth > 1) contents.setZoomFactor(contents.getZoomFactor() * scaleGrowth);
+
   if (moved || previous?.state !== placement.state || previous.zIndex !== placement.zIndex) {
     // Adding a view that is already a child moves it to the front.
     const above = [...hostedViews.values()].filter(

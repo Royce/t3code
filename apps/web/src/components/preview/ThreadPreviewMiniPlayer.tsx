@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { AppWindowIcon, PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -47,6 +47,7 @@ import {
 } from "~/previewMiniPlayerStore";
 import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { popOutPreview } from "~/threadPopoutActions";
 import { useDeviceState } from "~/state/device";
 
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
@@ -183,6 +184,13 @@ function BrowserMiniPlayer({
   const canPopOut = serverTab
     ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
     : true;
+  // Picture-in-picture only mirrors the page. A page the desktop app owns moves to the window itself.
+  const movesToWindow = pageOnTop && !poppedOut;
+  const popOutLabel = movesToWindow
+    ? gt`Open in its own window`
+    : poppedOut
+      ? gt`Close separate window`
+      : gt`Pop into separate window`;
 
   return (
     <MiniPlayerShell
@@ -201,16 +209,24 @@ function BrowserMiniPlayer({
                 variant={poppedOut ? "secondary" : "ghost"}
                 size="icon-xs"
                 aria-label={
-                  poppedOut ? gt`Close popped-out preview` : gt`Pop preview into separate window`
+                  movesToWindow
+                    ? popOutLabel
+                    : poppedOut
+                      ? gt`Close popped-out preview`
+                      : gt`Pop preview into separate window`
                 }
                 disabled={!serverTab && !desktopOverlay?.hasWebContents}
                 onPointerDown={(event) => event.stopPropagation()}
-                onClick={toggleNativePictureInPicture}
+                onClick={
+                  movesToWindow
+                    ? () => popOutPreview(threadRef, tabId, m)
+                    : toggleNativePictureInPicture
+                }
               />
             }
-            label={poppedOut ? gt`Close separate window` : gt`Pop into separate window`}
+            label={popOutLabel}
           >
-            <PictureInPicture2 />
+            {movesToWindow ? <AppWindowIcon /> : <PictureInPicture2 />}
           </SharedTooltipTrigger>
         ) : null
       }

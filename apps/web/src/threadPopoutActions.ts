@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { type M, msg } from "gt-react";
 
+import { dockFloatingPreviewInPanel } from "./components/preview/agentOpenedPreviews";
 import { toastManager } from "./components/ui/toast";
 import { useOwnerWindow } from "./lib/ownerWindow";
 import { useRightPanelStore } from "./rightPanelStore";
@@ -62,6 +63,7 @@ export function useReturnPreviewToPanel(): (() => void) | null {
   return () => {
     closePopout(popout);
     useRightPanelStore.getState().openBrowser(threadRef, tabId);
+    dockFloatingPreviewInPanel(threadRef);
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   };
 }
