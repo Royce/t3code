@@ -1079,7 +1079,7 @@ export function PreviewView({
             : undefined
         }
         onPopOut={
-          owned && desktopSlotShown && tabId && !returnToPanel
+          owned && tabId && !returnToPanel && (desktopSlotShown || (isServerTab && !showEmptyState))
             ? () => popOutPreview(threadRef, tabId, messages)
             : undefined
         }

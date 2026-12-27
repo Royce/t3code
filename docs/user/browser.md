@@ -26,8 +26,8 @@ In the desktop app, enable **Settings → Labs → Browser pop-out windows**. Th
 - To bring the tab back, choose **Return to the thread's panel** in its window, or **Bring back here** in the panel. Closing the window also returns the tab, to the panel or the floating preview it came from.
 - The window stays open when you switch threads. It closes with the tab and with the main window.
 - With this setting on, [thread windows](./thread-sidebar.md#pop-a-thread-out-into-its-own-window-beta) show their browser tabs too.
-- The pointer that shows where an agent is clicking does not appear while this setting is on.
-- Changing the setting reloads open browser tabs.
+- A tab that runs on a remote environment can move too. It stays open there, so an agent can keep using it while you watch. If you had control of the tab, click **Take control** again after it moves.
+- For tabs that run on this computer, the pointer that shows where an agent is clicking does not appear while this setting is on, and changing the setting reloads them.
 
 ## Pick elements, annotate, and record
 

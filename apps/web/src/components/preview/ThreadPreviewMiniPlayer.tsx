@@ -131,7 +131,8 @@ function BrowserMiniPlayer({
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
-  const pageOnTop = useOwnedBrowserViews() && !serverTab;
+  const ownWindows = useOwnedBrowserViews();
+  const pageOnTop = ownWindows && !serverTab;
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||
@@ -181,11 +182,13 @@ function BrowserMiniPlayer({
       : null;
   const loadFailed = snapshot.navStatus._tag === "LoadFailed" ? snapshot.navStatus : null;
   const poppedOut = serverTab ? serverPictureInPicture : Boolean(desktopOverlay?.pictureInPicture);
-  const canPopOut = serverTab
-    ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
-    : true;
-  // Picture-in-picture only mirrors the page. A page the desktop app owns moves to the window itself.
-  const movesToWindow = pageOnTop && !poppedOut;
+  // Picture-in-picture only mirrors the page. With pop-out windows on, the tab itself moves.
+  const movesToWindow = ownWindows && !poppedOut;
+  const canPopOut =
+    !serverTab ||
+    movesToWindow ||
+    poppedOut ||
+    (pdfUrl === null && supportsServerPictureInPicture());
   const popOutLabel = movesToWindow
     ? gt`Open in its own window`
     : poppedOut
