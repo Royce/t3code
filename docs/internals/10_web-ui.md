@@ -141,9 +141,25 @@ The code runs in one window and the nodes live in another, so:
   `Suspense`. React can delay committing a suspended tree, and
   Tiptap destroys an editor that is not committed right after its first render. A lazy chat
   crashed the composer on the first pop-out of each launch.
-- A desktop-hosted browser page is a webview in the main document, and Electron destroys a
-  webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
-  back instead.
+- Electron destroys a webview that moves to another document, so the desktop app owns each browser
+  page as a `WebContentsView`. That moves between windows without a reload, and any window presents
+  it. A desktop app too old for this still gets a webview in the main document. There,
+  `BrowserSurfaceSlot` does not present the page in a pop-out; it offers the way back instead.
+
+### Browser pages the desktop app owns
+
+`HostedBrowserWebview` draws the space around an owned page and reports where the page goes. The
+page is not in the DOM, so these differ from a webview:
+
+- The page covers anything drawn over it. App popups work because `useOwnedViewCover` shows a
+  picture of the page and moves the page aside while a popup is over it. It finds popups among the
+  children of the window's portal container, so an overlay mounted anywhere else stays hidden
+  behind the page. Put permanent controls beside the page, as the find bar does.
+- `document.activeElement` never shows that the page has focus. Ask `isPreviewFocused`.
+- Chromium stops drawing a view that is fully outside its window, and captures of it hang. A hidden
+  page that must keep drawing stays one pixel inside a corner.
+- A view has no CSS transform. A page drawn smaller than its layout is zoomed out instead, so it
+  sees a different `devicePixelRatio`.
 
 ## React Compiler
 

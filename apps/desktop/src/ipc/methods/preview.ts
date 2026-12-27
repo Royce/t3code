@@ -16,6 +16,8 @@ import {
   DesktopPreviewConfigInputSchema,
   DesktopPreviewFindInPageInputSchema,
   DesktopPreviewNavigateInputSchema,
+  DesktopPreviewOpenViewInputSchema,
+  DesktopPreviewPlaceViewInputSchema,
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewRecordingSaveInputSchema,
@@ -51,6 +53,7 @@ import * as PreviewManager from "../../preview/Manager.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
@@ -125,6 +128,36 @@ const registerWebview = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const openView = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_OPEN_VIEW_CHANNEL,
+  payload: DesktopPreviewOpenViewInputSchema,
+  result: Schema.NullOr(Schema.Number),
+  handler: Effect.fn("desktop.ipc.preview.openView")(function* ({ tabId, partition, url }) {
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    return yield* desktopWindow.openPreviewView(tabId, partition, url);
+  }),
+});
+
+const placeView = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_PLACE_VIEW_CHANNEL,
+  payload: DesktopPreviewPlaceViewInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.placeView")(function* ({ tabId, placement }) {
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    yield* desktopWindow.placePreviewView(tabId, placement);
+  }),
+});
+
+const captureView = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_CAPTURE_VIEW_CHANNEL,
+  payload: DesktopPreviewTabInputSchema,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.preview.captureView")(function* ({ tabId }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.captureView(tabId);
+  }),
+});
+
 const navigate = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_NAVIGATE_CHANNEL,
   payload: DesktopPreviewNavigateInputSchema,
@@ -168,6 +201,11 @@ const tabMethod = (
     }),
   });
 
+const focusView = tabMethod(
+  IpcChannels.PREVIEW_FOCUS_VIEW_CHANNEL,
+  "desktop.ipc.preview.focusView",
+  (manager, tabId) => manager.focusView(tabId),
+);
 const goBack = tabMethod(
   IpcChannels.PREVIEW_GO_BACK_CHANNEL,
   "desktop.ipc.preview.goBack",
@@ -570,6 +608,10 @@ export const methods = [
   createTab,
   closeTab,
   registerWebview,
+  openView,
+  placeView,
+  focusView,
+  captureView,
   navigate,
   goBack,
   goForward,

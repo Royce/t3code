@@ -13,6 +13,7 @@ import {
   browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { desktopOwnsBrowserViews } from "./ownedBrowserView";
 import { observeResize } from "../lib/observeResize";
 
 interface BrowserSurfaceSlotProps {
@@ -28,13 +29,15 @@ interface BrowserSurfaceSlotProps {
 }
 
 /**
- * Where a desktop-hosted browser page shows. The page is a webview in the main window, and
- * Electron destroys a webview that moves to another document, so a thread pop-out offers the
- * way back to it instead. Only that explicit action moves the thread.
+ * Where a desktop-hosted browser page shows. A page the desktop app owns shows in any window.
+ * A webview is in the main window, and Electron destroys one that moves to another document, so
+ * a thread pop-out offers the way back to it instead. Only that explicit action moves the thread.
  */
 export function BrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
-  return useOwnerWindow() === window ? (
-    <MainWindowBrowserSurfaceSlot {...props} />
+  const owned = desktopOwnsBrowserViews();
+  const view = useOwnerWindow();
+  return owned || view === window ? (
+    <PresentingBrowserSurfaceSlot {...props} />
   ) : (
     <BrowserInMainWindow className={props.className} />
   );
@@ -58,7 +61,7 @@ function BrowserInMainWindow({ className }: { readonly className?: string | unde
   );
 }
 
-function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
+function PresentingBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
     visible,
@@ -78,7 +81,8 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
 
   // The lease lives as long as this element for one tab, so the ref callback owns it.
   const attachSurface = (element: HTMLDivElement) => {
-    let lease = acquireBrowserSurface(tabId, fitSourceContent);
+    const view = element.ownerDocument.defaultView ?? window;
+    let lease = acquireBrowserSurface(tabId, fitSourceContent, view);
     // The webview lives in a fixed layer outside the slot, so a sheet's stacking context would cover
     // it. Lift it above the sheet, and its overlays with it, since they cannot leave the sheet's context.
     const sheet = element.closest('[data-slot="sheet-viewport"]');
@@ -103,7 +107,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
       );
       if (presentation.visible && !presented) {
         lease.release();
-        lease = acquireBrowserSurface(tabId, fitSourceContent);
+        lease = acquireBrowserSurface(tabId, fitSourceContent, view);
         lease.present(
           {
             x: Math.round(rect.x),
@@ -124,10 +128,10 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     const panel = element.closest('[data-preview-panel-mode="inline"]');
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
-    observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
+    observed.push(...view.document.querySelectorAll('[data-slot="sidebar-gap"]'));
     const stopObserving = observeResize(observed, update);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    view.addEventListener("resize", update);
+    view.addEventListener("scroll", update, true);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", update);
     const disconnectFocus = connectBrowserSurfaceFocus(element, tabId);
@@ -135,8 +139,8 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
       stopObserving();
       disconnectFocus();
       sheet?.removeEventListener("transitionend", update);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      view.removeEventListener("resize", update);
+      view.removeEventListener("scroll", update, true);
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
     };

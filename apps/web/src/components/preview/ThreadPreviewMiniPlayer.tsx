@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { AppWindowIcon, PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -16,6 +16,7 @@ import {
 import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
+import { desktopOwnsBrowserViews } from "~/browser/ownedBrowserView";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
@@ -46,6 +47,7 @@ import {
 } from "~/previewMiniPlayerStore";
 import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { popOutPreview } from "~/threadPopoutActions";
 import { useDeviceState } from "~/state/device";
 
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
@@ -129,6 +131,8 @@ function BrowserMiniPlayer({
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+  const ownWindows = desktopOwnsBrowserViews();
+  const pageOnTop = ownWindows && !serverTab;
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||
@@ -178,9 +182,18 @@ function BrowserMiniPlayer({
       : null;
   const loadFailed = snapshot.navStatus._tag === "LoadFailed" ? snapshot.navStatus : null;
   const poppedOut = serverTab ? serverPictureInPicture : Boolean(desktopOverlay?.pictureInPicture);
-  const canPopOut = serverTab
-    ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
-    : true;
+  // Picture-in-picture only mirrors the page. With pop-out windows on, the tab itself moves.
+  const movesToWindow = ownWindows && !poppedOut;
+  const canPopOut =
+    !serverTab ||
+    movesToWindow ||
+    poppedOut ||
+    (pdfUrl === null && supportsServerPictureInPicture());
+  const popOutLabel = movesToWindow
+    ? gt`Open in its own window`
+    : poppedOut
+      ? gt`Close separate window`
+      : gt`Pop into separate window`;
 
   return (
     <MiniPlayerShell
@@ -189,6 +202,7 @@ function BrowserMiniPlayer({
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
       recording={recording}
+      pageOnTop={pageOnTop}
       onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
         canPopOut ? (
@@ -198,16 +212,24 @@ function BrowserMiniPlayer({
                 variant={poppedOut ? "secondary" : "ghost"}
                 size="icon-xs"
                 aria-label={
-                  poppedOut ? gt`Close popped-out preview` : gt`Pop preview into separate window`
+                  movesToWindow
+                    ? popOutLabel
+                    : poppedOut
+                      ? gt`Close popped-out preview`
+                      : gt`Pop preview into separate window`
                 }
                 disabled={!serverTab && !desktopOverlay?.hasWebContents}
                 onPointerDown={(event) => event.stopPropagation()}
-                onClick={toggleNativePictureInPicture}
+                onClick={
+                  movesToWindow
+                    ? () => popOutPreview(threadRef, tabId, m)
+                    : toggleNativePictureInPicture
+                }
               />
             }
-            label={poppedOut ? gt`Close separate window` : gt`Pop into separate window`}
+            label={popOutLabel}
           >
-            <PictureInPicture2 />
+            {movesToWindow ? <AppWindowIcon /> : <PictureInPicture2 />}
           </SharedTooltipTrigger>
         ) : null
       }
@@ -260,7 +282,7 @@ function BrowserMiniPlayer({
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent
               layoutVersion={`${frame.x}:${frame.y}`}
-              className="absolute inset-0"
+              className={pageOnTop ? "absolute inset-x-1.5 top-10 bottom-1.5" : "absolute inset-0"}
             />
             {loadFailed ? (
               <div className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]">
@@ -351,6 +373,7 @@ function MiniPlayerShell({
   onOpenInPanel,
   pillActions,
   recording = false,
+  pageOnTop = false,
   cornerRadius = frameCornerRadius,
   children,
 }: {
@@ -362,6 +385,8 @@ function MiniPlayerShell({
   readonly onOpenInPanel: (() => void) | undefined;
   readonly pillActions?: ReactNode;
   readonly recording?: boolean;
+  /** The page covers whatever is drawn over it, so the controls stay open in a strip above it. */
+  readonly pageOnTop?: boolean;
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
 }) {
@@ -519,9 +544,9 @@ function MiniPlayerShell({
         >
           <div
             ref={handleRef}
-            data-pill-open={pillOpen ? "" : undefined}
+            data-pill-open={pillOpen || pageOnTop ? "" : undefined}
             className="group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
-            style={{ right: pillInset, top: pillInset }}
+            style={pageOnTop ? { right: 4, top: 4 } : { right: pillInset, top: pillInset }}
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}

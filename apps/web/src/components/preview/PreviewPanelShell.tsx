@@ -18,7 +18,8 @@ import { cn } from "~/lib/utils";
 
 import { RightPanelResizeHandle } from "./RightPanelResizeHandle";
 
-export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
+/** `window` is a browser tab that has a window to itself. */
+export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded" | "window";
 
 interface PreviewPanelShellProps {
   workspaceArea?: boolean;

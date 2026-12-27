@@ -13,7 +13,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import type { DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import type {
+  DesktopPreviewViewEvent,
+  DesktopPreviewViewPlacement,
+  DesktopSnapShotEvent,
+} from "@t3tools/contracts/ipc";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
@@ -32,6 +36,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
+  PREVIEW_VIEW_EVENT_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
@@ -47,6 +52,13 @@ import {
 import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import {
+  closePreviewView,
+  closePreviewViewsOf,
+  hostPreviewView,
+  previewViewWindow,
+  refreshPreviewViews,
+} from "../preview/PreviewViews.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -167,6 +179,16 @@ export class DesktopWindow extends Context.Service<
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
+    /** Gives a browser tab a page this process owns, hardened as a webview guest is. */
+    readonly openPreviewView: (
+      tabId: string,
+      partition: string,
+      url: string,
+    ) => Effect.Effect<number | null, PreviewManager.PreviewManagerError>;
+    readonly placePreviewView: (
+      tabId: string,
+      placement: DesktopPreviewViewPlacement,
+    ) => Effect.Effect<void, PreviewManager.PreviewManagerError>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
@@ -533,6 +555,9 @@ export const make = Effect.gen(function* () {
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  let createPreviewView:
+    | ((tabId: string, partition: string) => Electron.WebContentsView)
+    | undefined;
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -564,8 +589,10 @@ export const make = Effect.gen(function* () {
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
+    refreshPreviewViews(window);
     for (const popout of threadPopouts.values()) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
+      refreshPreviewViews(popout);
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
     // App zoom propagates to guests; restore each preview's own zoom.
@@ -726,17 +753,13 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    // `window.webContents` is gone by the time the window reports it closed.
+    const appPage = window.webContents;
+    window.on("resize", () => refreshPreviewViews(window));
     window.webContents.on("dom-ready", () => {
       void trackHostComposition(window.webContents).catch(() => {});
     });
-    window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-      if (
-        typeof params.partition !== "string" ||
-        !previewManager.isBrowserPartition(params.partition)
-      ) {
-        event.preventDefault();
-        return;
-      }
+    const hardenPreviewPage = (webPreferences: Electron.WebPreferences) => {
       // The guest always runs the app's own preload, whatever the element asked for.
       webPreferences.preload = environment.previewPickPreloadPath;
       webPreferences.sandbox = true;
@@ -759,11 +782,21 @@ export const make = Effect.gen(function* () {
           PRIMARY_PASTE_DISABLED_ARGUMENT,
         ];
       }
+    };
+    window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+      if (
+        typeof params.partition !== "string" ||
+        !previewManager.isBrowserPartition(params.partition)
+      ) {
+        event.preventDefault();
+        return;
+      }
+      hardenPreviewPage(webPreferences);
     });
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
     const installContextMenu = (
-      ownerWindow: Electron.BrowserWindow,
+      windowOf: () => Electron.BrowserWindow,
       contents: Electron.WebContents,
       isBrowserContents = false,
     ): void => {
@@ -771,6 +804,7 @@ export const make = Effect.gen(function* () {
       contextMenuContents.add(contents);
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
+        const ownerWindow = windowOf();
         if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
         contents.focus();
@@ -880,12 +914,12 @@ export const make = Effect.gen(function* () {
         );
       });
       contents.on("did-create-window", (popup) => {
-        installContextMenu(popup, popup.webContents, isBrowserContents);
+        installContextMenu(() => popup, popup.webContents, isBrowserContents);
       });
     };
-    installContextMenu(window, window.webContents);
+    installContextMenu(() => window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
-      installContextMenu(window, contents, true);
+      installContextMenu(() => window, contents, true);
       void runPromise(previewManager.prepareWebview(contents));
     });
 
@@ -983,6 +1017,7 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      popout.on("resize", () => refreshPreviewViews(popout));
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
@@ -1035,7 +1070,10 @@ export const make = Effect.gen(function* () {
       for (const popout of threadPopouts.values()) popout.destroy();
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
-    window.webContents.on("did-navigate", closeThreadPopouts);
+    window.webContents.on("did-navigate", () => {
+      closeThreadPopouts();
+      closePreviewViewsOf(appPage);
+    });
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
@@ -1054,7 +1092,7 @@ export const make = Effect.gen(function* () {
       window.on("blur", altMenuTap.reset);
     }
     // A focused Browser page receives the keys instead of the app page.
-    window.webContents.on("did-attach-webview", (_event, contents) => {
+    const routePreviewKeys = (contents: Electron.WebContents) => {
       contents.on("before-input-event", (inputEvent, input) => {
         // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
         if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
@@ -1069,7 +1107,32 @@ export const make = Effect.gen(function* () {
           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
         });
       }
-    });
+    };
+    window.webContents.on("did-attach-webview", (_event, contents) => routePreviewKeys(contents));
+    createPreviewView = (tabId, partition) => {
+      const webPreferences: Electron.WebPreferences = { partition };
+      hardenPreviewPage(webPreferences);
+      const view = new Electron.WebContentsView({ webPreferences });
+      const contents = view.webContents;
+      // The preview manager installs the real policy once the tab owns the page.
+      contents.setWindowOpenHandler(() => ({ action: "deny" }));
+      hostPreviewView(view, window);
+      installContextMenu(() => previewViewWindow(contents) ?? window, contents, true);
+      routePreviewKeys(contents);
+      const report = (event: DesktopPreviewViewEvent) => {
+        if (!window.isDestroyed()) {
+          window.webContents.send(PREVIEW_VIEW_EVENT_CHANNEL, tabId, event);
+        }
+      };
+      contents.on("focus", () => report("focus"));
+      contents.on("blur", () => report("blur"));
+      contents.on("before-mouse-event", (_event, mouse) => {
+        if (mouse.type === "mouseDown") report("press");
+      });
+      // The app opens a new page for a tab whose page is gone.
+      contents.on("render-process-gone", () => closePreviewView(contents));
+      return view;
+    };
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
@@ -1266,6 +1329,7 @@ export const make = Effect.gen(function* () {
     );
     window.webContents.on("render-process-gone", (_event, details) => {
       closeThreadPopouts();
+      closePreviewViewsOf(appPage);
       const recoverable =
         details.reason === "crashed" ||
         details.reason === "oom" ||
@@ -1361,6 +1425,8 @@ export const make = Effect.gen(function* () {
 
     window.on("closed", () => {
       closeThreadPopouts();
+      createPreviewView = undefined;
+      closePreviewViewsOf(appPage);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1597,6 +1663,20 @@ export const make = Effect.gen(function* () {
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
       const popout = threadPopouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
+    }),
+    openPreviewView: Effect.fn("desktop.window.openPreviewView")(function* (tabId, partition, url) {
+      const create = createPreviewView;
+      if (!create || !previewManager.isBrowserPartition(partition)) return null;
+      return yield* previewManager.openView(tabId, url, () => create(tabId, partition));
+    }),
+    placePreviewView: Effect.fn("desktop.window.placePreviewView")(function* (tabId, placement) {
+      const window =
+        placement.popout === null
+          ? Option.getOrUndefined(yield* electronWindow.main)
+          : threadPopouts.get(placement.popout);
+      // A pop-out can close while its last placement is on the way. The app places the tab again.
+      if (!window || window.isDestroyed()) return;
+      yield* previewManager.placeView(tabId, window, placement);
     }),
     threadPopout: Effect.fn("desktop.window.threadPopout")(function* (name) {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));

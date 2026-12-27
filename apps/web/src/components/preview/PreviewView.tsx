@@ -110,7 +110,9 @@ import {
 } from "~/browser/previewRuntime";
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
+import { focusedBrowserViewWindow, useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
+import { desktopOwnsBrowserViews } from "~/browser/ownedBrowserView";
+import { popOutPreview, useReturnPreviewToPanel } from "~/threadPopoutActions";
 import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
@@ -187,16 +189,19 @@ function ServerTabFileNotShown(props: {
 }
 
 function focusPreviewWebview(runtimeTabId: string) {
-  document
-    .querySelector<HTMLElement>(`[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`)
-    ?.focus();
+  const webview = document.querySelector<HTMLElement>(
+    `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`,
+  );
+  if (webview) webview.focus();
+  // Without a webview element the desktop app owns the page and focuses it.
+  else void previewBridge?.focusView?.(runtimeTabId).catch(() => undefined);
 }
 
-function focusPreviewPage(runtimeTabId: string) {
-  const active = document.activeElement;
+function focusPreviewPage(runtimeTabId: string, view: Window) {
+  const active = view.document.activeElement;
   if (
     active &&
-    active !== document.body &&
+    active !== view.document.body &&
     !active.closest("[data-preview-panel-mode], [data-browser-surface-overlay]")
   ) {
     return;
@@ -213,6 +218,9 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
+  const view = useOwnerWindow();
+  const owned = desktopOwnsBrowserViews();
+  const returnToPanel = useReturnPreviewToPanel();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
@@ -351,7 +359,7 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
-      focusPreviewPage(runtimeTabId);
+      focusPreviewPage(runtimeTabId, view);
       return activeProfileId;
     }
     const openPanel = startPanelOpen();
@@ -475,7 +483,7 @@ export function PreviewView({
   // Otherwise focus falls to the body and the next find shortcut misses the preview.
   const closeFind = () => {
     setFind(null);
-    if (runtimeTabId) focusPreviewPage(runtimeTabId);
+    if (runtimeTabId) focusPreviewPage(runtimeTabId, view);
   };
 
   const handleZoomIn = () => {
@@ -601,7 +609,6 @@ export function PreviewView({
         ...(nativeServerTab && previewBridge
           ? {
               openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
-              toggleNativePictureInPicture: () => handleNativePictureInPicture(),
               ...(canFindInPage ? { find: handleFind } : {}),
             }
           : {}),
@@ -625,24 +632,9 @@ export function PreviewView({
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
           openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
-          toggleNativePictureInPicture: () => handleNativePictureInPicture(),
           ...(canFindInPage ? { find: handleFind } : {}),
         }
       : null;
-
-  const handleNativePictureInPicture = () => {
-    if (!previewBridge || !runtimeTabId) return;
-    const operation = desktopOverlay?.pictureInPicture
-      ? previewBridge.pictureInPicture.close
-      : previewBridge.pictureInPicture.open;
-    void operation(runtimeTabId).catch((error) => {
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to update popped-out preview`,
-        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-      });
-    });
-  };
 
   /** Resolves with null once the composer has the capture, or why it could not be staged. */
   const attachArtifactToChat = async (
@@ -847,8 +839,7 @@ export function PreviewView({
       return;
     }
     // Capture app focus before main moves it into guest webContents.
-    const previouslyFocused =
-      typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    const previouslyFocused = view.document.activeElement as HTMLElement | null;
     const pickRequest = { cancelled: false };
     let submitted = false;
     pickActiveRef.current = pickRequest;
@@ -964,7 +955,6 @@ export function PreviewView({
   }, [runtimeTabId]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
-  const view = useOwnerWindow();
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {
@@ -1002,16 +992,16 @@ export function PreviewView({
     if (!visible) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
     // A focused page swallows its own keydowns, so the desktop forwards these
-    // shortcuts from the guest as menu actions instead. The guest is in the main window.
-    const unsubscribeMenu = (view === window ? window.desktopBridge : undefined)?.onMenuAction(
-      (action) => {
-        if (action === "preview.focusUrl") onPreviewAction("focus-url");
-        if (action === "preview.zoomIn") onPreviewAction("zoom-in");
-        if (action === "preview.zoomOut") onPreviewAction("zoom-out");
-        if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
-        if (action === "preview.find") onPreviewAction("find");
-      },
-    );
+    // shortcuts from the page as menu actions instead. They are for the window that shows that
+    // page, which is the main window unless the desktop app owns the page.
+    const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
+      if ((focusedBrowserViewWindow() ?? window) !== view) return;
+      if (action === "preview.focusUrl") onPreviewAction("focus-url");
+      if (action === "preview.zoomIn") onPreviewAction("zoom-in");
+      if (action === "preview.zoomOut") onPreviewAction("zoom-out");
+      if (action === "preview.resetZoom") onPreviewAction("reset-zoom");
+      if (action === "preview.find") onPreviewAction("find");
+    });
     return () => {
       unsubscribeAction();
       unsubscribeMenu?.();
@@ -1021,6 +1011,19 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  const findBar =
+    find && canFindInPage && find.tabId === runtimeTabId ? (
+      <PreviewFindBar
+        key={find.tabId}
+        tabId={find.tabId}
+        focusRequestId={find.requestId}
+        onClose={closeFind}
+      />
+    ) : null;
+  // A page the desktop app owns covers whatever is drawn over it, so its overlays go beside it.
+  const overlaysBesidePage = owned && desktopSlotShown;
+  const zoomIndicator =
+    snapshot && desktopOverlay ? <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} /> : null;
   const pageOverlays = (
     <>
       {runtimeTabId &&
@@ -1034,14 +1037,7 @@ export function PreviewView({
           controller={controller}
         />
       ) : null}
-      {find && canFindInPage && find.tabId === runtimeTabId ? (
-        <PreviewFindBar
-          key={find.tabId}
-          tabId={find.tabId}
-          focusRequestId={find.requestId}
-          onClose={closeFind}
-        />
-      ) : null}
+      {overlaysBesidePage ? null : findBar}
     </>
   );
 
@@ -1078,8 +1074,16 @@ export function PreviewView({
         captureDisabled={!desktopOverlay || isUnreachable}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
-          tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
+          tabId && !returnToPanel && (isServerTab || previewBridge)
+            ? handlePictureInPicture
+            : undefined
         }
+        onPopOut={
+          owned && tabId && !returnToPanel && (desktopSlotShown || (isServerTab && !showEmptyState))
+            ? () => popOutPreview(threadRef, tabId, messages)
+            : undefined
+        }
+        onReturnToPanel={returnToPanel ?? undefined}
         pictureInPictureDisabled={
           showEmptyState || isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
@@ -1117,7 +1121,7 @@ export function PreviewView({
                 (serverOwnsRendering || (desktopOverlay?.hasWebContents ?? false))
               }
               actions={moreMenuActions}
-              {...(moveTarget
+              {...(moveTarget && !returnToPanel
                 ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
                 : {})}
               profileLabel={profileLabel}
@@ -1134,12 +1138,21 @@ export function PreviewView({
               }
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
-              nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
             />
           ) : null
         }
       />
 
+      {overlaysBesidePage ? (
+        <div className="relative z-20 shrink-0">
+          <div className="pointer-events-none absolute right-0 bottom-0 h-10 w-24">
+            {zoomIndicator}
+          </div>
+          {findBar ? (
+            <div className="relative h-14 border-b border-border/60">{findBar}</div>
+          ) : null}
+        </div>
+      ) : null}
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>
@@ -1218,9 +1231,7 @@ export function PreviewView({
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />
         ) : null}
-        {snapshot && desktopOverlay ? (
-          <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
-        ) : null}
+        {overlaysBesidePage ? null : zoomIndicator}
         {desktopSlotShown ? null : pageOverlays}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">
@@ -1238,7 +1249,7 @@ export function PreviewView({
               code={navStatus.code}
               description={navStatus.description}
               onReload={handleRefresh}
-              {...(moveTarget === "server"
+              {...(moveTarget === "server" && !returnToPanel
                 ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
                 : {})}
             />

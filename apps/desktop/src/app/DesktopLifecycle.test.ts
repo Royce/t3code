@@ -105,6 +105,8 @@ function layerDesktopWindow(
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
+    openPreviewView: () => Effect.die("unexpected preview view"),
+    placePreviewView: () => Effect.die("unexpected preview view"),
     syncAppearance: Effect.void,
   });
 }

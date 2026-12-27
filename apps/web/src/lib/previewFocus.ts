@@ -1,3 +1,6 @@
+import { focusedBrowserViewWindow } from "../browser/browserSurfaceStore";
+import { useThreadPopoutStore } from "../threadPopoutStore";
+
 export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
 
 /** `doc` is the window to ask about: each thread pop-out has its own focus. */
@@ -5,6 +8,12 @@ export function isPreviewFocused(doc: Document = document): boolean {
   // The file dialog is modal: keys pressed in a menu over it are not for the chat behind it either.
   // Looked up by id because this runs on key presses, where a selector would walk the whole thread.
   if (doc.getElementById(FILE_PREVIEW_DIALOG_ID)) return true;
+  if (focusedBrowserViewWindow()?.document === doc) return true;
+  // A browser tab's own window holds nothing else.
+  const popout = useThreadPopoutStore
+    .getState()
+    .popouts.find((entry) => entry.window.document === doc);
+  if (popout?.kind === "preview") return true;
   const activeElement = doc.activeElement;
   if (!(activeElement instanceof HTMLElement)) return false;
   if (!activeElement.isConnected) return false;
@@ -20,6 +29,7 @@ export function isPreviewFocused(doc: Document = document): boolean {
 
 /** Narrower than isPreviewFocused, whose panel also hosts PR, diff, files and other surfaces. */
 export function isBrowserSurfaceFocused(): boolean {
+  if (focusedBrowserViewWindow() === window) return true;
   const activeElement = document.activeElement;
   if (!(activeElement instanceof HTMLElement) || !activeElement.isConnected) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;

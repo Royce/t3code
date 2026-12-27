@@ -26,6 +26,7 @@ import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
+import { startOwnedBrowserViewEvents, desktopOwnsBrowserViews } from "./ownedBrowserView";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -113,6 +114,7 @@ export function startElectronBrowserHost(): () => void {
   if (!preview) return () => {};
   const disposers = [
     startAnnotationThemeSync(preview),
+    startOwnedBrowserViewEvents(),
     preview.onPointerEvent((event) => {
       useBrowserPointerStore.getState().apply(event);
     }),
@@ -132,6 +134,7 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
+  const owned = desktopOwnsBrowserViews();
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
   if (!isElectron) return null;
@@ -143,6 +146,7 @@ export function ElectronBrowserHost() {
           <AuthorizedBrowserWebview
             key={runtimeTabId}
             threadRef={threadRef}
+            owned={owned}
             tabId={snapshot.tabId}
             runtimeTabId={runtimeTabId}
             initialUrl={url}

@@ -19,6 +19,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
+import { previewViewWindow } from "./PreviewViews.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
@@ -342,6 +343,8 @@ const encodeScopeForDigest = (scope: string): Uint8Array =>
 // Webview guests have no window; use their embedding page.
 const previewHostWindow = (guest: WebContents | null): BrowserWindow | undefined => {
   if (guest === null || guest.isDestroyed()) return undefined;
+  const ownWindow = previewViewWindow(guest);
+  if (ownWindow) return ownWindow;
   const host = guest.hostWebContents ?? guest;
   if (host.isDestroyed()) return undefined;
   return BrowserWindow.fromWebContents(host) ?? undefined;

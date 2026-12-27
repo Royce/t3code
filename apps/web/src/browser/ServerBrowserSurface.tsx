@@ -42,6 +42,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -75,14 +76,6 @@ const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
-
-const subscribeDocumentVisibility = (onStoreChange: () => void) => {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-};
-const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
-const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
 type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
@@ -227,6 +220,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const view = useOwnerWindow();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -269,9 +263,13 @@ export function ServerBrowserSurface(props: {
   const connectedRef = useRef(false);
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const documentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
-    getServerDocumentHidden,
+    (onStoreChange) => {
+      const { document } = view;
+      document.addEventListener("visibilitychange", onStoreChange);
+      return () => document.removeEventListener("visibilitychange", onStoreChange);
+    },
+    () => view.document.hidden,
+    () => false,
   );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
@@ -441,7 +439,7 @@ export function ServerBrowserSurface(props: {
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
   const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
-    if (field && document.activeElement === inputRef.current) {
+    if (field && field.ownerDocument.activeElement === inputRef.current) {
       field.focus({ preventScroll: true });
     }
   });
@@ -470,7 +468,7 @@ export function ServerBrowserSurface(props: {
       capTimer = null;
       const size = sizeRef.current;
       if (!size) return;
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = view.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
       const current = capRef.current;
@@ -490,6 +488,22 @@ export function ServerBrowserSurface(props: {
         setCapGeneration((generation) => generation + 1);
       }
     };
+    const scheduleCap = (delay: number) => {
+      if (capTimer !== null) clearTimeout(capTimer);
+      capTimer = setTimeout(updateCap, delay);
+    };
+    // A window dragged to a display with another scale keeps its size, so no resize reports it.
+    let scale: MediaQueryList | null = null;
+    const watchScale = () => {
+      scale?.removeEventListener("change", onScaleChange);
+      scale = view.matchMedia(`(resolution: ${view.devicePixelRatio}dppx)`);
+      scale.addEventListener("change", onScaleChange);
+    };
+    const onScaleChange = () => {
+      watchScale();
+      scheduleCap(RESIZE_THROTTLE_MS * 2);
+    };
+    watchScale();
     const measure = () => {
       timer = null;
       const rect = element.getBoundingClientRect();
@@ -500,8 +514,7 @@ export function ServerBrowserSurface(props: {
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
       // Updating the cap restarts the screencast; wait until resizing settles.
-      if (capTimer !== null) clearTimeout(capTimer);
-      capTimer = setTimeout(updateCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
+      scheduleCap(previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
     };
     const stopObserving = observeResize(element, () => {
       if (timer !== null) return;
@@ -509,10 +522,11 @@ export function ServerBrowserSurface(props: {
     });
     return () => {
       stopObserving();
+      scale?.removeEventListener("change", onScaleChange);
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
-  }, [followSize]);
+  }, [followSize, view]);
 
   // The bar has no button until the stream reports control, so its height before that is not final.
   const measuresControlBar = onControlBarHeight !== undefined && control !== null;
@@ -553,7 +567,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden(),
+        paused: view.document.hidden,
       },
       {
         onFrame: (jpeg) => {
@@ -622,7 +636,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(view.document.hidden);
             return;
           }
           syncNoFrameTimer(true);
@@ -672,6 +686,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     threadId,
     unavailable,
+    view,
     visible,
   ]);
 
@@ -955,10 +970,11 @@ export function ServerBrowserSurface(props: {
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
-    const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
+    // Not `instanceof InputEvent`: a pop-out's events are instances of its own window's class.
+    const native = event.nativeEvent as InputEvent;
+    if (native.isComposing) return;
     const textarea = event.currentTarget;
-    const inputType = native instanceof InputEvent ? native.inputType : "";
+    const { inputType } = native;
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);

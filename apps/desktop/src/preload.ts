@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
+  DesktopPreviewViewEvent,
   DesktopPreviewOpenLinkEvent,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
@@ -449,6 +450,22 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     closeTab: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_CLOSE_TAB_CHANNEL, { tabId }),
     registerWebview: (tabId, webContentsId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_REGISTER_WEBVIEW_CHANNEL, { tabId, webContentsId }),
+    openView: (tabId, partition, url) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_OPEN_VIEW_CHANNEL, { tabId, partition, url }),
+    placeView: (tabId, placement) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_PLACE_VIEW_CHANNEL, { tabId, placement }),
+    focusView: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_FOCUS_VIEW_CHANNEL, { tabId }),
+    captureView: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_CAPTURE_VIEW_CHANNEL, { tabId }),
+    onViewEvent: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        tabId: string,
+        viewEvent: DesktopPreviewViewEvent,
+      ) => listener(tabId, viewEvent);
+      ipcRenderer.on(IpcChannels.PREVIEW_VIEW_EVENT_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PREVIEW_VIEW_EVENT_CHANNEL, wrappedListener);
+    },
     navigate: (tabId, url) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_NAVIGATE_CHANNEL, { tabId, url }),
     goBack: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_GO_BACK_CHANNEL, { tabId }),

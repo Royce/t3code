@@ -1,3 +1,4 @@
+import { usePreviewPopout } from "~/threadPopoutStore";
 import { useAtomValue } from "@effect/atom-react";
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -69,7 +70,9 @@ export function useBrowserMiniPlayerSource(
   tabId: string | null,
 ) {
   const previewState = useThreadPreviewState(threadRef);
-  const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
+  // A tab in its own window has no other place: a second one would take its page away.
+  const poppedOut = usePreviewPopout(threadRef, tabId) !== undefined;
+  const snapshot = tabId === null || poppedOut ? null : (previewState.sessions[tabId] ?? null);
   const runtimeTabId =
     threadRef && tabId !== null
       ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)

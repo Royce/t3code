@@ -14,6 +14,7 @@ import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts"
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
 import { macPasskeyBackend } from "./PasskeyBackendMac.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
+import { previewViewWindow } from "./PreviewViews.ts";
 
 const PasskeyPackageMetadata = Schema.Struct({
   t3codeWebAuthn: Schema.optional(
@@ -60,7 +61,8 @@ const accountLabel = (account: Electron.WebAuthnAccount) =>
 const ownerWindow = (frame: WebFrameMain | null) => {
   const contents = frame ? electronWebContents.fromFrame(frame) : undefined;
   const owner = contents?.hostWebContents ?? contents;
-  return owner ? BrowserWindow.fromWebContents(owner) : null;
+  if (!owner) return null;
+  return previewViewWindow(owner) ?? BrowserWindow.fromWebContents(owner);
 };
 
 const chooseAccount = async (details: Electron.SelectWebauthnAccountDetails) => {
@@ -173,9 +175,9 @@ const make = Effect.gen(function* () {
         if (typeof publicKey !== "object" || publicKey === null) {
           return { success: false, error: "TypeError" };
         }
-        const host = guest.hostWebContents
-          ? BrowserWindow.fromWebContents(guest.hostWebContents)
-          : null;
+        const host =
+          previewViewWindow(guest) ??
+          (guest.hostWebContents ? BrowserWindow.fromWebContents(guest.hostWebContents) : null);
         if (!host || host.isDestroyed()) return notAllowed;
 
         ceremonyPending = true;

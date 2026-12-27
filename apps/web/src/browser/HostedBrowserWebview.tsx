@@ -1,8 +1,9 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
+import type { DesktopPreviewColorScheme, DesktopPreviewTabState } from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -13,7 +14,11 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
+import { useThreadPopoutStore } from "~/threadPopoutStore";
+import { PortalContainerContext } from "~/components/ui/portal-container";
+import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
@@ -35,6 +40,7 @@ import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
+import { type OwnedViewPlacement, useOwnedViewCover } from "./ownedBrowserView";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
@@ -61,6 +67,8 @@ declare global {
 
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
+  /** The desktop app owns the page, and this draws the space around it. */
+  readonly owned?: boolean;
   readonly tabId: string;
   readonly runtimeTabId: string;
   readonly initialUrl: string | null;
@@ -77,6 +85,7 @@ export function HostedBrowserWebview(props: {
 }) {
   const {
     threadRef,
+    owned = false,
     tabId,
     runtimeTabId,
     initialUrl,
@@ -96,13 +105,17 @@ export function HostedBrowserWebview(props: {
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   /** Page of a destroyed guest, until another one registers. */
   const lostUrlRef = useRef<string | null>(null);
-  /** A config reload keeps the element and its guest, so this outlives the effect below. */
-  const registeredWebviewRef = useRef<ElectronWebview | null>(null);
+  /**
+   * The element, or the generation of an owned page. A config reload keeps either and its guest, so
+   * this outlives the effect below.
+   */
+  const registeredGuestRef = useRef<ElectronWebview | number | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
       const current = state.byTabId[runtimeTabId];
       return {
+        host: current?.host ?? null,
         content: current?.content ?? null,
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
@@ -153,7 +166,13 @@ export function HostedBrowserWebview(props: {
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
-  const active = presentation.visible && presentation.rect !== null;
+  // A new object for each page the desktop app opened, so its first placement is always sent.
+  const [openedView, setOpenedView] = useState<object | null>(null);
+  const popout = useThreadPopoutStore((state) =>
+    state.popouts.find((entry) => entry.window === presentation.host),
+  );
+  const hostReady = presentation.host === window || popout !== undefined;
+  const active = presentation.visible && presentation.rect !== null && hostReady;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
@@ -161,6 +180,8 @@ export function HostedBrowserWebview(props: {
     setWebviewGeneration((generation) => generation + 1);
   });
 
+  const currentGuest = useEffectEvent(() => webviewRef.current ?? webviewGeneration);
+  const pageSrc = useEffectEvent(() => (webviewGeneration === 0 ? initialSrc : recoverySrc));
   const setWebviewRef = (node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
   };
@@ -169,10 +190,13 @@ export function HostedBrowserWebview(props: {
   useEffect(() => {
     const webview = webviewRef.current;
     const bridge = previewBridge;
-    if (!clientSettingsHydrated || !webview || !config || !bridge) return;
+    if (!clientSettingsHydrated || !config || !bridge || (!owned && !webview)) return;
+    const guest = currentGuest();
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let guestId: number | null = null;
+    // Replies and events about an owned page can cross, so events wait for the reply that names it.
+    let earlyStates: DesktopPreviewTabState[] | null = owned ? [] : null;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -180,7 +204,21 @@ export function HostedBrowserWebview(props: {
         try {
           // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
           await lease.ready;
-          if (disposed || webviewRef.current !== webview) return;
+          if (disposed) return;
+          if (webview === null) {
+            guestId = await bridge.openView(runtimeTabId, config.partition, pageSrc());
+            if (disposed || guestId === null) return;
+            registeredGuestRef.current = guest;
+            lostUrlRef.current = null;
+            const states = earlyStates ?? [];
+            earlyStates = null;
+            const opened = states.findIndex((state) => state.webContentsId === guestId);
+            if (opened !== -1) states.slice(opened).forEach(guestStateChanged);
+            setOpenedView({});
+            withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
+            return;
+          }
+          if (webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
             guestId = webContentsId;
@@ -198,13 +236,13 @@ export function HostedBrowserWebview(props: {
       recoveryTimeout = setTimeout(() => {
         recoveryTimeout = null;
         // A config reload restarts this effect but keeps the dead element, so it must not cancel this.
-        if (webviewRef.current === webview) remountCrashedWebview();
+        if (currentGuest() === guest) remountCrashedWebview();
       }, recovery.delayMs);
     };
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
     // The guest preload reports each press, since the guest does not always take focus.
     const dismissHostPopups = () => {
-      webview.dispatchEvent(
+      webview?.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     };
@@ -216,24 +254,28 @@ export function HostedBrowserWebview(props: {
     };
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
-      if (registeredWebviewRef.current === webview) return;
+      if (webview === null || registeredGuestRef.current === webview) return;
       lostUrlRef.current = lostUrlRef.current ?? webview.src;
       recoverGuest();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
-    const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId) return;
+    const guestStateChanged = (state: DesktopPreviewTabState) => {
       if (state.webContentsId !== null) {
         // The reply to registerWebview can arrive after the guest is gone; these events are in order.
         if (state.webContentsId !== guestId) return;
-        registeredWebviewRef.current = webview;
+        registeredGuestRef.current = guest;
         lostUrlRef.current = null;
         return;
       }
-      if (registeredWebviewRef.current !== webview) return;
-      registeredWebviewRef.current = null;
+      if (registeredGuestRef.current !== guest) return;
+      registeredGuestRef.current = null;
       lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
       recoverGuest();
+    };
+    const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
+      if (changedTabId !== runtimeTabId) return;
+      if (earlyStates) earlyStates.push(state);
+      else guestStateChanged(state);
     });
     guestRequests.set(runtimeTabId, (url) => {
       if (lostUrlRef.current === null) return false;
@@ -242,29 +284,30 @@ export function HostedBrowserWebview(props: {
       remountCrashedWebview();
       return true;
     });
-    webview.addEventListener("did-attach", register);
-    webview.addEventListener("dom-ready", register);
-    webview.addEventListener("render-process-gone", recoverGuest);
-    webview.addEventListener("destroyed", guestDestroyed);
-    webview.addEventListener("focus", dismissHostPopups);
-    webview.addEventListener("ipc-message", guestPointerDown);
+    webview?.addEventListener("did-attach", register);
+    webview?.addEventListener("dom-ready", register);
+    webview?.addEventListener("render-process-gone", recoverGuest);
+    webview?.addEventListener("destroyed", guestDestroyed);
+    webview?.addEventListener("focus", dismissHostPopups);
+    webview?.addEventListener("ipc-message", guestPointerDown);
     register();
     return () => {
       disposed = true;
       unsubscribeState();
       guestRequests.delete(runtimeTabId);
-      webview.removeEventListener("did-attach", register);
-      webview.removeEventListener("dom-ready", register);
-      webview.removeEventListener("render-process-gone", recoverGuest);
-      webview.removeEventListener("destroyed", guestDestroyed);
-      webview.removeEventListener("focus", dismissHostPopups);
-      webview.removeEventListener("ipc-message", guestPointerDown);
+      webview?.removeEventListener("did-attach", register);
+      webview?.removeEventListener("dom-ready", register);
+      webview?.removeEventListener("render-process-gone", recoverGuest);
+      webview?.removeEventListener("destroyed", guestDestroyed);
+      webview?.removeEventListener("focus", dismissHostPopups);
+      webview?.removeEventListener("ipc-message", guestPointerDown);
     };
   }, [
     clientSettingsHydrated,
     config,
+    owned,
     runtimeTabId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, or opens a new page, so the listeners attach to that one.
     webviewGeneration,
   ]);
 
@@ -399,6 +442,30 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
+  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
+  const cover = useOwnedViewCover({
+    tabId: runtimeTabId,
+    container: popout?.popups ?? document.body,
+    rect: owned && active ? lastRect : null,
+  });
+  // The page sits over the place this component keeps for it.
+  const placement: OwnedViewPlacement = {
+    popout: popout?.name ?? null,
+    state: active && !cover.covered ? "shown" : renderingActive ? "parked" : "hidden",
+    x: active && lastRect ? lastRect.x + layout.viewportX : 0,
+    y: active && lastRect ? lastRect.y + layout.viewportY : 0,
+    width: layout.viewportWidth,
+    height: layout.viewportHeight,
+    scale: layout.viewportScale,
+    cornerRadius: layout.fillsPanel ? presentation.cornerRadius : 0,
+    zIndex: presentation.zIndex,
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the page the desktop app owns to the place laid out for it here
+  useLayoutEffect(() => {
+    if (!owned || openedView === null) return;
+    void previewBridge?.placeView(runtimeTabId, placement).catch(() => undefined);
+  }, [openedView, owned, placement, runtimeTabId]);
+
   if (!clientSettingsHydrated || !config) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
@@ -407,7 +474,6 @@ export function HostedBrowserWebview(props: {
     else void previewBridge?.goForward(runtimeTabId);
   };
 
-  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
   // Electron clips a guest's native surface at the window edge, so a hidden guest draws scaled to fit.
   const fitScale =
     active && lastRect
@@ -427,7 +493,24 @@ export function HostedBrowserWebview(props: {
     hiddenSize: { width: hiddenWidth, height: hiddenHeight },
   });
 
-  return (
+  const page = {
+    "data-preview-tab": runtimeTabId,
+    "data-preview-server-tab": tabId,
+    "data-preview-viewport-mode": effectiveViewport._tag,
+    "data-preview-viewport-key": browserViewportSettingKey(effectiveViewport),
+    "data-preview-css-width": fittedSourceViewport
+      ? fittedSourceViewport.width
+      : effectiveViewport._tag === "fill"
+        ? Math.max(1, Math.round(layout.viewportWidth / layoutZoomFactor))
+        : effectiveViewport.width,
+    "data-preview-css-height": fittedSourceViewport
+      ? fittedSourceViewport.height
+      : effectiveViewport._tag === "fill"
+        ? Math.max(1, Math.round(layout.viewportHeight / layoutZoomFactor))
+        : effectiveViewport.height,
+  };
+
+  const surface = (
     <div
       ref={wrapperRef}
       id={browserSurfaceElementId(runtimeTabId)}
@@ -439,7 +522,7 @@ export function HostedBrowserWebview(props: {
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >
-      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
+      {active && !owned ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
@@ -462,44 +545,41 @@ export function HostedBrowserWebview(props: {
             transformStyle: viewportTransform && fullDetail ? "preserve-3d" : undefined,
           }}
         >
-          <webview
-            ref={setWebviewRef}
-            // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
-            {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-            src={webviewGeneration === 0 ? initialSrc : recoverySrc}
-            partition={config.partition}
-            webpreferences={config.webPreferences}
-            {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
-            data-preview-tab={runtimeTabId}
-            data-preview-server-tab={tabId}
-            data-preview-viewport-mode={effectiveViewport._tag}
-            data-preview-viewport-key={browserViewportSettingKey(effectiveViewport)}
-            data-preview-css-width={
-              fittedSourceViewport
-                ? fittedSourceViewport.width
-                : effectiveViewport._tag === "fill"
-                  ? Math.max(1, Math.round(layout.viewportWidth / layoutZoomFactor))
-                  : effectiveViewport.width
-            }
-            data-preview-css-height={
-              fittedSourceViewport
-                ? fittedSourceViewport.height
-                : effectiveViewport._tag === "fill"
-                  ? Math.max(1, Math.round(layout.viewportHeight / layoutZoomFactor))
-                  : effectiveViewport.height
-            }
-            aria-hidden={active ? undefined : true}
-            className={cn(
-              "absolute top-0 left-0 flex overflow-hidden bg-white",
-              active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
-            )}
-            style={{
-              width: layout.viewportWidth / layout.viewportScale,
-              height: layout.viewportHeight / layout.viewportScale,
-              transform: viewportTransform,
-              transformOrigin: "top left",
-            }}
-          />
+          {owned ? (
+            <div
+              {...page}
+              className={cn(
+                "absolute inset-0 overflow-hidden bg-white",
+                active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
+              )}
+            >
+              {cover.picture ? (
+                <img src={cover.picture} alt="" className="size-full object-fill" />
+              ) : null}
+            </div>
+          ) : (
+            <webview
+              ref={setWebviewRef}
+              // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
+              {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
+              src={webviewGeneration === 0 ? initialSrc : recoverySrc}
+              partition={config.partition}
+              webpreferences={config.webPreferences}
+              {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
+              {...page}
+              aria-hidden={active ? undefined : true}
+              className={cn(
+                "absolute top-0 left-0 flex overflow-hidden bg-white",
+                active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
+              )}
+              style={{
+                width: layout.viewportWidth / layout.viewportScale,
+                height: layout.viewportHeight / layout.viewportScale,
+                transform: viewportTransform,
+                transformOrigin: "top left",
+              }}
+            />
+          )}
         </div>
         {active && effectiveViewport._tag !== "fill" && !fittedSourceViewport ? (
           <>
@@ -524,8 +604,17 @@ export function HostedBrowserWebview(props: {
           </>
         ) : null}
       </div>
-      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={1} /> : null}
+      {active && !owned ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={1} /> : null}
     </div>
+  );
+  if (!popout) return surface;
+  return createPortal(
+    <OwnerWindowContext value={popout.window}>
+      <PortalContainerContext value={popout.popups}>
+        <SharedTooltipProvider>{surface}</SharedTooltipProvider>
+      </PortalContainerContext>
+    </OwnerWindowContext>,
+    popout.content,
   );
 }
 

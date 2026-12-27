@@ -238,6 +238,8 @@ function layerPool(
           threadPopout: () => Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
+          openPreviewView: () => Effect.die("unexpected preview view"),
+          placePreviewView: () => Effect.die("unexpected preview view"),
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),

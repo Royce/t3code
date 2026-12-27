@@ -8,6 +8,8 @@ export interface BrowserSurfaceRect {
 }
 
 export interface BrowserSurfacePresentation {
+  /** The window whose document holds the slot. `rect` is in its coordinates. */
+  readonly host: Window;
   readonly rect: BrowserSurfaceRect | null;
   readonly visible: boolean;
   readonly zIndex: number;
@@ -30,10 +32,12 @@ export interface BrowserSurfaceContentPresentation {
 }
 
 interface BrowserSurfaceStoreState {
+  /** The tab whose own view has the keyboard. A webview is an element, so focus shows in the DOM. */
+  readonly focusedTabId: string | null;
   readonly activityByTabId: Record<string, number>;
   readonly byTabId: Record<string, BrowserSurfacePresentation>;
   readonly acquireActivity: (tabId: string) => () => void;
-  readonly claim: (tabId: string, owner: symbol, fitSourceContent: boolean) => void;
+  readonly claim: (tabId: string, owner: symbol, fitSourceContent: boolean, host: Window) => void;
   readonly present: (
     tabId: string,
     owner: symbol,
@@ -76,6 +80,7 @@ const rectEquals = (left: BrowserSurfaceRect | null, right: BrowserSurfaceRect):
   left.height === right.height;
 
 export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) => ({
+  focusedTabId: null,
   activityByTabId: {},
   byTabId: {},
   acquireActivity: (tabId) => {
@@ -98,7 +103,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
       });
     };
   },
-  claim: (tabId, owner, fitSourceContent) =>
+  claim: (tabId, owner, fitSourceContent, host) =>
     set((state) => {
       const current = state.byTabId[tabId];
       if (current?.owner === owner) return state;
@@ -106,6 +111,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
         byTabId: {
           ...state.byTabId,
           [tabId]: {
+            host,
             rect: current?.rect ?? null,
             visible: false,
             zIndex: current?.zIndex ?? 30,
@@ -147,6 +153,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           byTabId: {
             ...state.byTabId,
             [tabId]: {
+              host: globalThis.window,
               rect: null,
               visible: false,
               zIndex: 30,
@@ -214,10 +221,11 @@ export const acquireBrowserSurfaceActivity = (tabId: string): (() => void) =>
 export function acquireBrowserSurface(
   tabId: string,
   fitSourceContent = false,
+  host: Window = globalThis.window,
 ): BrowserSurfaceLease {
   const owner = Symbol(`browser-surface:${tabId}`);
   let released = false;
-  useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent);
+  useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent, host);
 
   return {
     present: (rect, visible, cornerRadius = 0, zIndex = 30) => {
@@ -232,4 +240,10 @@ export function acquireBrowserSurface(
       useBrowserSurfaceStore.getState().release(tabId, owner);
     },
   };
+}
+
+/** The window showing the owned browser page that has the keyboard, if one does. */
+export function focusedBrowserViewWindow(): Window | null {
+  const { focusedTabId, byTabId } = useBrowserSurfaceStore.getState();
+  return focusedTabId === null ? null : (byTabId[focusedTabId]?.host ?? window);
 }

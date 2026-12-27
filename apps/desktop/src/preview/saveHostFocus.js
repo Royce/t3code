@@ -20,6 +20,8 @@
       throw new Error("The active input changed. Retry the pointer action.");
     }
   }
+  // A page in its own native view leaves this document's active element alone.
+  if (guestId === null) return;
   const state = (globalThis.__t3PreviewFocus ??= { saved: null, presses: [] });
   const active = document.activeElement;
   let pressed = false;
