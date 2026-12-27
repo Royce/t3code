@@ -2,7 +2,6 @@ import type { DesktopPreviewViewPlacement } from "@t3tools/contracts/ipc";
 import { useEffect, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
-import { useClientSettings } from "~/hooks/useSettings";
 
 import { type BrowserSurfaceRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
 
@@ -10,10 +9,9 @@ import { type BrowserSurfaceRect, useBrowserSurfaceStore } from "./browserSurfac
  * Whether the desktop app owns each browser tab's page as a view beside this document, in place
  * of a webview inside it. Only an owned page can move between windows without reloading.
  */
-export function useOwnedBrowserViews(): boolean {
-  const enabled = useClientSettings((settings) => settings.browserPopoutWindowsEnabled);
+export function desktopOwnsBrowserViews(): boolean {
   // A page served by another version can run in an older desktop app.
-  return enabled && typeof previewBridge?.openView === "function";
+  return typeof previewBridge?.openView === "function";
 }
 
 /** Keeps the app's idea of focus and open popups right for pages it hears no DOM events from. */

@@ -19,15 +19,15 @@ Configure defaults in **Settings → Browser**:
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
 - **Links & search**: Configure **Open links in** and **Search engine**.
 
-## Pop a browser tab out into its own window (beta)
+## Pop a browser tab out into its own window
 
-In the desktop app, enable **Settings → Labs → Browser pop-out windows**. Then choose **Open in its own window** in the browser toolbar or on the floating preview. The page moves as it is: form text, scroll position, and running scripts carry on.
+In the desktop app, choose **Open in its own window** in the browser toolbar or on the floating preview. The page moves as it is: form text, scroll position, and running scripts carry on.
 
 - To bring the tab back, choose **Return to the thread's panel** in its window, or **Bring back here** in the panel. Closing the window also returns the tab, to the panel or the floating preview it came from.
 - The window stays open when you switch threads. It closes with the tab and with the main window.
-- With this setting on, [thread windows](./thread-sidebar.md#pop-a-thread-out-into-its-own-window-beta) show their browser tabs too.
+- [Thread windows](./thread-sidebar.md#pop-a-thread-out-into-its-own-window-beta) show their browser tabs too.
 - A tab that runs on a remote environment can move too. It stays open there, so an agent can keep using it while you watch. If you had control of the tab, click **Take control** again after it moves.
-- For tabs that run on this computer, the pointer that shows where an agent is clicking does not appear while this setting is on, and changing the setting reloads them.
+- For tabs that run on this computer, the desktop app does not show a pointer where an agent is clicking.
 
 ## Pick elements, annotate, and record
 

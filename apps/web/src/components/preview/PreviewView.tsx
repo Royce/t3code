@@ -111,7 +111,7 @@ import {
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
 import { focusedBrowserViewWindow, useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
-import { useOwnedBrowserViews } from "~/browser/ownedBrowserView";
+import { desktopOwnsBrowserViews } from "~/browser/ownedBrowserView";
 import { popOutPreview, useReturnPreviewToPanel } from "~/threadPopoutActions";
 import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
@@ -219,7 +219,7 @@ export function PreviewView({
   const gt = useGT();
   const messages = useMessages();
   const view = useOwnerWindow();
-  const owned = useOwnedBrowserViews();
+  const owned = desktopOwnsBrowserViews();
   const returnToPanel = useReturnPreviewToPanel();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);

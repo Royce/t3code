@@ -1,5 +1,4 @@
 import { APP_DISPLAY_NAME } from "~/branding";
-import { useOwnedBrowserViews } from "~/browser/ownedBrowserView";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { previewNavStatus, useThreadPreviewState } from "~/previewStateStore";
 import { useAtomValue } from "@effect/atom-react";
@@ -185,12 +184,10 @@ function PopoutFrame({
 
 function PreviewPopoutWindow({ popout }: { readonly popout: PreviewPopout }) {
   const { threadRef, tabId, PreviewPanel } = popout;
-  const owned = useOwnedBrowserViews();
   const state = useThreadPreviewState(threadRef);
   const snapshot = state.sessions[tabId] ?? null;
   const navStatus = previewNavStatus(snapshot, state.desktopByTabId[tabId] ?? null);
-  // The tab closed, or the setting that lets its page leave the main window is off.
-  const gone = snapshot === null || !owned;
+  const gone = snapshot === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its browser tab is closed
   useEffect(() => {
     if (gone) closePopout(popout);

@@ -143,7 +143,7 @@ In the desktop app, enable **Settings → Labs → Thread pop-out windows**. The
 - To bring a thread back, choose **Return to main window** from the pop-out's title menu, or **Bring back here** in the main window. Closing the pop-out also returns the thread, and leaves the main window where it is. A running turn and open terminals continue.
 - When you follow a link to another thread from a pop-out, its own window comes forward if it has one. Otherwise, the thread opens in the main window. A quote takes you to the quoted text in the window that shows it.
 - New threads, Settings, and the command palette open in the main window. The pop-out stays open.
-- A browser tab that the desktop app hosts stays in the main window. Its tab in the pop-out offers **Return to main window to view browser**. To use the browser in the pop-out instead, turn on [Browser pop-out windows](./browser.md#pop-a-browser-tab-out-into-its-own-window-beta). Side chats and other threads opened as right-panel tabs show again when the thread returns.
+- Browser tabs show in the pop-out, and each can also [move to its own window](./browser.md#pop-a-browser-tab-out-into-its-own-window). Side chats and other threads opened as right-panel tabs show again when the thread returns.
 - Pop-outs close with the main window.
 
 ## Side chats

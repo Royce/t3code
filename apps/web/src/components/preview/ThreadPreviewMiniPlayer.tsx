@@ -16,7 +16,7 @@ import {
 import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
-import { useOwnedBrowserViews } from "~/browser/ownedBrowserView";
+import { desktopOwnsBrowserViews } from "~/browser/ownedBrowserView";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
@@ -131,7 +131,7 @@ function BrowserMiniPlayer({
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
-  const ownWindows = useOwnedBrowserViews();
+  const ownWindows = desktopOwnsBrowserViews();
   const pageOnTop = ownWindows && !serverTab;
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =

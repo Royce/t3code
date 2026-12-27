@@ -13,7 +13,7 @@ import {
   browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
-import { useOwnedBrowserViews } from "./ownedBrowserView";
+import { desktopOwnsBrowserViews } from "./ownedBrowserView";
 import { observeResize } from "../lib/observeResize";
 
 interface BrowserSurfaceSlotProps {
@@ -34,7 +34,7 @@ interface BrowserSurfaceSlotProps {
  * a thread pop-out offers the way back to it instead. Only that explicit action moves the thread.
  */
 export function BrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
-  const owned = useOwnedBrowserViews();
+  const owned = desktopOwnsBrowserViews();
   const view = useOwnerWindow();
   return owned || view === window ? (
     <PresentingBrowserSurfaceSlot {...props} />

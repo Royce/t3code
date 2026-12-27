@@ -26,7 +26,7 @@ import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
-import { startOwnedBrowserViewEvents, useOwnedBrowserViews } from "./ownedBrowserView";
+import { startOwnedBrowserViewEvents, desktopOwnsBrowserViews } from "./ownedBrowserView";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -134,7 +134,7 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
-  const owned = useOwnedBrowserViews();
+  const owned = desktopOwnsBrowserViews();
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
   if (!isElectron) return null;
@@ -144,8 +144,7 @@ export function ElectronBrowserHost() {
         const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
         return (
           <AuthorizedBrowserWebview
-            // A tab that switches between a webview and a view starts over at its current URL.
-            key={`${runtimeTabId}:${owned ? "view" : "webview"}`}
+            key={runtimeTabId}
             threadRef={threadRef}
             owned={owned}
             tabId={snapshot.tabId}

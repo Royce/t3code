@@ -54,7 +54,6 @@ export function LabsSettingsPanel() {
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
-        {threadPopoutsSupported ? <BrowserPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
@@ -274,29 +273,6 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
-        />
-      }
-    />
-  );
-}
-
-function BrowserPopoutWindowsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      {...searchableSetting("browser-popout-windows")}
-      devicePreference
-      description={gt`Open a browser tab in its own window, from its toolbar. Changing this reloads open browser tabs.`}
-      control={
-        <Switch
-          checked={settings.browserPopoutWindowsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ browserPopoutWindowsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Browser pop-out windows`}
         />
       }
     />

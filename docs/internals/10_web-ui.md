@@ -141,10 +141,10 @@ The code runs in one window and the nodes live in another, so:
   `Suspense`. React can delay committing a suspended tree, and
   Tiptap destroys an editor that is not committed right after its first render. A lazy chat
   crashed the composer on the first pop-out of each launch.
-- A desktop-hosted browser page is a webview in the main document, and Electron destroys a
-  webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
-  back instead. With **Browser pop-out windows** on, the desktop app owns the page as a
-  `WebContentsView`, which moves between windows without a reload, and any window presents it.
+- Electron destroys a webview that moves to another document, so the desktop app owns each browser
+  page as a `WebContentsView`. That moves between windows without a reload, and any window presents
+  it. A desktop app too old for this still gets a webview in the main document. There,
+  `BrowserSurfaceSlot` does not present the page in a pop-out; it offers the way back instead.
 
 ### Browser pages the desktop app owns
 
