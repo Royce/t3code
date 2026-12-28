@@ -1160,6 +1160,9 @@ importers:
       '@cursor/sdk':
         specifier: 1.7.0
         version: 1.7.0(patch_hash=47a9f46b03981430fe70c5ba27df1918bd979e5d93385d4e0f7898c6b46b6b12)(zod@4.6.7)
+      '@e2e-dev/core':
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.0.187(zod@4.6.7))
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)
@@ -4608,6 +4611,15 @@ packages:
 
   '@e2e-dev/core@0.24.0':
     resolution: {integrity: sha512-RSPX0RRiN8VFg3l34wN1gv12FIMoNTZ+YUAkW5SH1vUWwYdoo/8F2TtjqdffgdaGLH38yAuH11BPdmqHHiWuBA==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      ai: ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
+
+  '@e2e-dev/core@0.26.1':
+    resolution: {integrity: sha512-A8S8T9yhthJiVSVGq02iS3Ipf1XLD3n7xtO7WJ4wfYojbb9DQt5XWPZ/zWarCo6m5sX2wqnyANaRJlg9vfmsCQ==}
     engines: {node: ^22.22.3 || >=24.8.0}
     peerDependencies:
       ai: ^7.0.0
@@ -17673,6 +17685,14 @@ snapshots:
       tslib: 2.8.1
 
   '@e2e-dev/core@0.24.0(ai@7.0.187(zod@4.6.7))':
+    dependencies:
+      '@napi-rs/image': 1.16.0
+      pixelmatch: 8.0.0
+      zod: 4.6.7
+    optionalDependencies:
+      ai: 7.0.187(zod@4.6.7)
+
+  '@e2e-dev/core@0.26.1(ai@7.0.187(zod@4.6.7))':
     dependencies:
       '@napi-rs/image': 1.16.0
       pixelmatch: 8.0.0

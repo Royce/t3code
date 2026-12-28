@@ -79,6 +79,15 @@ export interface ProviderInstance {
   readonly consumeResetCredit?: (
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+  /** What a one-off Claude Agent SDK query needs to run as this instance's login. Claude only. */
+  readonly claudeSdkLaunch?: Effect.Effect<
+    {
+      readonly executablePath: string;
+      readonly environment: NodeJS.ProcessEnv;
+      readonly managedMcpConfig: boolean;
+    },
+    ProviderDriverError
+  >;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly textGeneration: ProviderTextGeneration;
   /** Its text generation can investigate a checkout read-only, which review guides need. */

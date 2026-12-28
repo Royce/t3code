@@ -284,6 +284,7 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as BrowserProfileScripts from "./preview/BrowserProfileScripts.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -3407,6 +3408,7 @@ const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
+  profileScripts: BrowserProfileScripts.BrowserProfileScripts["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
@@ -5060,6 +5062,8 @@ const layerWsRpc = (
           [WS_METHODS.previewClose]: (input) => previewManager.close(input),
           [WS_METHODS.previewList]: (input) => previewManager.list(input),
           [WS_METHODS.previewClearProfile]: (input) => serverBrowser.clearProfile(input.profileId),
+          [WS_METHODS.previewGetProfileScripts]: (input) => profileScripts.get(input.profileId),
+          [WS_METHODS.previewSaveProfileScripts]: (input) => profileScripts.save(input),
           [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
           [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
@@ -5273,6 +5277,10 @@ export const makeWsRoute = <E, R>(
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const profileScripts = yield* BrowserProfileScripts.BrowserProfileScripts;
+    yield* profileScripts.bindProviders(
+      (yield* ProviderInstanceRegistry.ProviderInstanceRegistry).listInstances,
+    );
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -5298,6 +5306,7 @@ export const layer = Layer.unwrap(
                   connection.session,
                   connection.clientAnalyticsProps,
                   serverBrowser,
+                  profileScripts,
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,

@@ -63,6 +63,7 @@ import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.t
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as BrowserProfileScripts from "../preview/BrowserProfileScripts.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -216,6 +217,17 @@ const layerIdentityAndStores = Layer.mergeAll(
   PreviewAutomationBroker.layer,
   DesktopBrowserChannel.layer,
   PreviewAgentActivity.layer,
+  Layer.succeed(BrowserProfileScripts.BrowserProfileScripts, {
+    get: (profileId) => Effect.succeed({ profileId, secretNames: [], scripts: [] }),
+    save: ({ profileId }) => Effect.succeed({ profileId, secretNames: [], scripts: [] }),
+    names: Effect.succeed(new Map()),
+    dropRecordings: () => Effect.void,
+    bindProviders: () => Effect.void,
+    run: () =>
+      Effect.fail(
+        new BrowserProfileScripts.BrowserProfileScriptRunError({ reason: "unknownScript" }),
+      ),
+  }),
   VcsProjectConfig.layer,
   TaskFolderStore.layer,
   LayoutCommandApprovals.layer,

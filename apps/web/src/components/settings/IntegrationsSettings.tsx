@@ -125,6 +125,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
+import { BrowserProfileScriptsDialog } from "./BrowserProfileScriptsDialog";
 import type { ImportOutcome } from "./browserImportWizard.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -1192,7 +1193,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   // Profile edits pair with profile data on disk, so they save for this device in every scope.
   const updateSettings = useUpdatePrimarySettings();
   const updateDefaultProfile = useUpdateScopedSettings();
-  const { scope } = useSettingsScope();
+  const { scope, environment: selectedEnvironment } = useSettingsScope();
   // The default profile is a device preference, which a project cannot override.
   const defaultProfileReadOnly = scope.kind === "project" || scope.kind === "checkout";
   const { environments, isReady: environmentsReady } = useEnvironments();
@@ -1218,6 +1219,23 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const runClearServerProfile = useAtomCommand(previewEnvironment.clearProfile, {
     reportFailure: false,
   });
+  const runSaveProfileScripts = useAtomCommand(previewEnvironment.saveProfileScripts, {
+    reportFailure: false,
+  });
+  const storesProfileScripts = (environment: (typeof environments)[number]) =>
+    environment.connection.phase === "connected" &&
+    serverConfigs.get(environment.environmentId)?.environment.capabilities.browserProfileScripts ===
+      true;
+  // Scripts hold sign-in details, so they go to the one environment in view, not to all of them.
+  const scriptsEnvironment =
+    selectedEnvironment != null && storesProfileScripts(selectedEnvironment)
+      ? selectedEnvironment
+      : null;
+  const [profileEditingScripts, setProfileEditingScripts] = useState<{
+    readonly profile: BrowserProfile;
+    readonly environmentId: EnvironmentId;
+    readonly environmentName: string;
+  } | null>(null);
   const serverProfileData: ServerProfileData = {
     environmentIds: environments
       .map((environment) => environment.environmentId)
@@ -1318,6 +1336,15 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       setProfileRemovalInFlight(false);
       return;
     }
+    // Best effort: an environment that keeps its scripts does not block the removal.
+    await Promise.all(
+      environments.filter(storesProfileScripts).map((environment) =>
+        runSaveProfileScripts({
+          environmentId: environment.environmentId,
+          input: { profileId: id, secrets: [], scripts: [] },
+        }),
+      ),
+    );
     const currentSettings = getClientSettings();
     updateSettings({
       browserProfiles: currentSettings.browserProfiles.filter((profile) => profile.id !== id),
@@ -1531,6 +1558,28 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                     <T>Set as default</T>
                   </MenuItem>
                   <MenuItem
+                    disabled={scriptsEnvironment === null}
+                    onClick={() => {
+                      if (scriptsEnvironment === null) return;
+                      setProfileEditingScripts({
+                        profile,
+                        environmentId: scriptsEnvironment.environmentId,
+                        environmentName: resolveEnvironmentOptionLabel(
+                          {
+                            isPrimary:
+                              scriptsEnvironment.environmentId ===
+                              primaryEnvironment?.environmentId,
+                            environmentId: scriptsEnvironment.environmentId,
+                            runtimeLabel: scriptsEnvironment.label,
+                          },
+                          messages,
+                        ),
+                      });
+                    }}
+                  >
+                    <T>Scripts and secrets…</T>
+                  </MenuItem>
+                  <MenuItem
                     disabled={!settingsHydrated || !removalAvailable}
                     onClick={() => {
                       if (serverProfileData.environmentIds.length > 0) {
@@ -1657,6 +1706,12 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+      <BrowserProfileScriptsDialog
+        profile={profileEditingScripts?.profile ?? null}
+        environmentId={profileEditingScripts?.environmentId ?? null}
+        environmentName={profileEditingScripts?.environmentName ?? ""}
+        onClose={() => setProfileEditingScripts(null)}
+      />
       {importSession ? (
         <BrowserImportWizard
           source={importSession.source}

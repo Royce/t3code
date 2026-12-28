@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { HtmlPreviewColor } from "@t3tools/contracts/preview";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
@@ -32,6 +33,13 @@ export function createPreviewEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
+  const profileScripts = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:preview:profile-scripts",
+    tag: WS_METHODS.previewGetProfileScripts,
+    // The editor starts its draft from this, so each open reads the environment again.
+    idleTtlMs: 0,
+    staleTimeMs: 0,
+  });
   return {
     htmlPreviewTheme: (ref: ScopedThreadRef | null, theme: HtmlRenderTheme) =>
       ref === null
@@ -96,6 +104,18 @@ export function createPreviewEnvironmentAtoms<R, E>(
     clearProfile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:clear-profile",
       tag: WS_METHODS.previewClearProfile,
+    }),
+    profileScripts,
+    saveProfileScripts: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:save-profile-scripts",
+      tag: WS_METHODS.previewSaveProfileScripts,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+      onSettled: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            profileScripts({ environmentId, input: { profileId: input.profileId } }),
+          ),
+        ),
     }),
     reportProfiles: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:report-profiles",

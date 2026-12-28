@@ -369,6 +369,10 @@ import {
   PreviewListResult,
   PreviewClearProfileError,
   PreviewClearProfileInput,
+  PreviewGetProfileScriptsInput,
+  PreviewProfileScripts,
+  PreviewProfileScriptsError,
+  PreviewSaveProfileScriptsInput,
   PreviewReportProfilesInput,
   PreviewStopLocalServerError,
   PreviewStopLocalServerInput,
@@ -633,6 +637,8 @@ export const WS_METHODS = {
   previewClose: "preview.close",
   previewList: "preview.list",
   previewClearProfile: "preview.clearProfile",
+  previewGetProfileScripts: "preview.getProfileScripts",
+  previewSaveProfileScripts: "preview.saveProfileScripts",
   previewReportProfiles: "preview.reportProfiles",
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
@@ -2280,6 +2286,18 @@ const WsPreviewClearProfileRpc = Rpc.make(WS_METHODS.previewClearProfile, {
   error: Schema.Union([PreviewClearProfileError, EnvironmentAuthorizationError]),
 });
 
+const WsPreviewGetProfileScriptsRpc = Rpc.make(WS_METHODS.previewGetProfileScripts, {
+  payload: PreviewGetProfileScriptsInput,
+  success: PreviewProfileScripts,
+  error: Schema.Union([PreviewProfileScriptsError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewSaveProfileScriptsRpc = Rpc.make(WS_METHODS.previewSaveProfileScripts, {
+  payload: PreviewSaveProfileScriptsInput,
+  success: PreviewProfileScripts,
+  error: Schema.Union([PreviewProfileScriptsError, EnvironmentAuthorizationError]),
+});
+
 const WsPreviewReportProfilesRpc = Rpc.make(WS_METHODS.previewReportProfiles, {
   payload: PreviewReportProfilesInput,
   error: EnvironmentAuthorizationError,
@@ -3044,6 +3062,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewCloseRpc,
   WsPreviewListRpc,
   WsPreviewClearProfileRpc,
+  WsPreviewGetProfileScriptsRpc,
+  WsPreviewSaveProfileScriptsRpc,
   WsPreviewReportProfilesRpc,
   WsPreviewReportStatusRpc,
   WsSubscribePreviewEventsRpc,
