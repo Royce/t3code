@@ -13,7 +13,7 @@ import {
 import * as z from "zod";
 
 const SERVER = "page";
-const MODEL = "haiku";
+const MODEL = "sonnet";
 // The grammar also builds screenshot, tap_at and type_at, which the page engine cannot serve.
 const OFFERED = new Set(["observe", "tap", "type", "type_secret", "press", "select", "check"]);
 const SYSTEM = `This conversation drives a real web page, one step: an action to perform, with the current screen.
