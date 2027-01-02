@@ -57,3 +57,43 @@ export function findBrowserProfile(
 ): BrowserProfile | undefined {
   return id === undefined ? undefined : profiles.find((profile) => profile.id === id);
 }
+
+export const BROWSER_PROFILE_SCRIPT_MAX_COUNT = 8;
+export const BROWSER_PROFILE_SECRET_MAX_COUNT = 8;
+export const BROWSER_PROFILE_SCRIPT_MAX_LINES = 8;
+export const BROWSER_PROFILE_SCRIPT_LINE_MAX_LENGTH = 300;
+/** The script engine refuses to run with a shorter secret. */
+export const BROWSER_PROFILE_SECRET_VALUE_MIN_LENGTH = 6;
+export const BROWSER_PROFILE_SECRET_VALUE_MAX_LENGTH = 1024;
+
+/** Lowercase so an agent can type it; it also names recordings. */
+export const BrowserProfileScriptName = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z0-9-]{0,31}$/),
+);
+/** The `{name}` placeholder in a script line. */
+export const BrowserProfileSecretName = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/),
+);
+export const BROWSER_PROFILE_SECRET_PLACEHOLDER = /\{([a-z][a-z0-9_]{0,31})\}/g;
+
+export const BROWSER_PROFILE_SCRIPT_DONE_ROLES = [
+  "button",
+  "link",
+  "heading",
+  "textbox",
+  "menuitem",
+  "tab",
+  "img",
+] as const;
+export const BrowserProfileScriptDone = Schema.Struct({
+  role: Schema.Literals(BROWSER_PROFILE_SCRIPT_DONE_ROLES),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+});
+export const BrowserProfileScript = Schema.Struct({
+  name: BrowserProfileScriptName,
+  lines: Schema.Array(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(BROWSER_PROFILE_SCRIPT_LINE_MAX_LENGTH)),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(BROWSER_PROFILE_SCRIPT_MAX_LINES)),
+  doneWhen: Schema.optional(BrowserProfileScriptDone),
+});
+export type BrowserProfileScript = typeof BrowserProfileScript.Type;

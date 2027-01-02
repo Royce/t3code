@@ -36,6 +36,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import * as BrowserProfileScripts from "./BrowserProfileScripts.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -377,6 +378,11 @@ let keyCopy = "";
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
+let profileScriptNames: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
+let profileScriptRun: Effect.Effect<
+  "recorded" | "replayed" | "skipped",
+  BrowserProfileScripts.BrowserProfileScriptRunError
+> = Effect.succeed("skipped");
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
 /** Replaces the answer to the desktop page's size reads. */
@@ -483,6 +489,14 @@ const dependencies = Layer.mergeAll(
     turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
+  Layer.succeed(BrowserProfileScripts.BrowserProfileScripts, {
+    get: (profileId) => Effect.succeed({ profileId, secretNames: [], scripts: [] }),
+    save: ({ profileId }) => Effect.succeed({ profileId, secretNames: [], scripts: [] }),
+    names: Effect.sync(() => profileScriptNames),
+    dropRecordings: () => Effect.void,
+    bindProviders: () => Effect.void,
+    run: () => Effect.suspend(() => profileScriptRun),
+  }),
   fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
@@ -546,6 +560,8 @@ beforeEach(() => {
   contextFailure = null;
   pageSetupFailure = null;
   initialNavigation = null;
+  profileScriptNames = new Map();
+  profileScriptRun = Effect.succeed("skipped");
   pageCopy = "";
   keyCopy = "";
   desktopTabs.clear();
@@ -3891,6 +3907,118 @@ it.effect(
         });
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+const FAILED_SCRIPT_MESSAGE =
+  'Script "login" did not finish. Its steps, secrets or done condition may be wrong. Do not sign in another way or ask for credentials; tell the user to check Settings → Browser → Browser profiles.';
+const openWithLoginScript = (url?: string) =>
+  Effect.gen(function* () {
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const broker = yield* Broker.PreviewAutomationBroker;
+    yield* Effect.yieldNow;
+    const reportProfiles = yield* browser.profileReporter;
+    yield* reportProfiles({
+      profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+      defaultProfileId: "profile-work",
+    });
+    profileScriptNames = new Map([["profile-work", ["login"]]]);
+    return yield* broker.invoke<PreviewAutomationStatus>({
+      scope,
+      operation: "open",
+      input: {
+        reuseExistingTab: false,
+        show: false,
+        profileId: "profile-work",
+        script: "login",
+        ...(url === undefined ? {} : { url }),
+      },
+    });
+  });
+
+it.effect("nothing an agent can read captures the page while a profile script runs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<"replayed">();
+      profileScriptRun = Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+      );
+      const opening = yield* openWithLoginScript("http://localhost:5174/login").pipe(
+        Effect.forkChild,
+      );
+      yield* Deferred.await(started);
+      const page = contexts[0]!.page;
+      const pageLogs = (text: string) =>
+        page.emit("console", { type: () => "log", text: () => text, args: () => [] });
+      const pageFetches = (url: string) =>
+        page.emit("response", {
+          url: () => url,
+          status: () => 200,
+          request: () => ({ method: () => "POST" }),
+        });
+      pageLogs("signing in coach@acme.dev");
+      pageFetches("http://localhost:5174/api/login?email=coach@acme.dev");
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const tabId = PreviewTabId.make(sessions[0]!.tabId);
+      const observed = yield* broker
+        .invoke<PreviewAutomationSnapshot>({
+          scope: asSession("agent-b"),
+          tabId,
+          operation: "snapshot",
+          input: {},
+        })
+        .pipe(Effect.flip);
+      expect(observed).toMatchObject({
+        _tag: "PreviewAutomationExecutionError",
+        reason: "A profile script is running in this tab. Try again when it finishes.",
+      });
+
+      yield* Deferred.succeed(finish, "replayed");
+      expect(yield* Fiber.join(opening)).toMatchObject({ tabId, scriptResult: "replayed" });
+      pageLogs("dashboard ready");
+      pageFetches("http://localhost:5174/api/clients");
+      const { consoleEntries, networkEntries } = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      expect(consoleEntries.map((entry) => entry.text)).toEqual(["dashboard ready"]);
+      expect(networkEntries.map((entry) => entry.url)).toEqual([
+        "http://localhost:5174/api/clients",
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a new tab with a profile script and no url is refused before anything opens", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      expect(yield* openWithLoginScript().pipe(Effect.flip)).toMatchObject({
+        _tag: "PreviewAutomationExecutionError",
+        reason: "A new tab needs `url` or `target` to run a script.",
+      });
+      expect(contextRequests).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a failed profile script reports only its fixed message and reloads the page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      profileScriptRun = Effect.fail(
+        new BrowserProfileScripts.BrowserProfileScriptRunError({ reason: "failed" }),
+      );
+      const failure = yield* openWithLoginScript("http://localhost:5174/login").pipe(Effect.flip);
+      expect(failure.message).toBe(`Preview automation open failed: ${FAILED_SCRIPT_MESSAGE}`);
+      // The reload clears a typed secret the agent's next snapshot would otherwise read.
+      expect(contexts[0]!.page.goto).toHaveBeenLastCalledWith("http://localhost:5174/login", {
+        timeout: 5_000,
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 // Holds the next profile save at its temp-file cleanup, after the rename, until released.

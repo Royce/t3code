@@ -65,7 +65,9 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { resolveClaudeSdkExecutablePath } from "./ClaudeExecutable.ts";
 import {
+  hasClaudeManagedMcpConfig,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -584,6 +586,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       textGeneration,
       investigatesCheckout: true,
       consumeResetCredit,
+      claudeSdkLaunch: Effect.gen(function* () {
+        const environment = yield* makeClaudeEnvironment(effectiveConfig, processEnv);
+        return {
+          environment,
+          executablePath: yield* resolveClaudeSdkExecutablePath(
+            effectiveConfig.binaryPath,
+            environment,
+          ),
+          managedMcpConfig: yield* hasClaudeManagedMcpConfig(),
+        };
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
       auth,
     } satisfies ProviderInstance;
   }),

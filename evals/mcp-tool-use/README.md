@@ -359,6 +359,25 @@ Fidelity limits:
 - **Shared framing.** GPT gets the same Claude Code CLAUDE.md header in its context, so on Codex the cases check the worlds and text rather than reproduce Codex's own AGENTS.md loading.
 - **Out of scope.** Prior turns are synthetic, so the seeded resume and hCaptcha histories are not native resume. Native subagents are not covered.
 
+## Profile script cases
+
+`cases/profile-scripts.ndjson` checks how an agent uses a browser profile's saved scripts: `preview_status` lists their names per profile, and `preview_open` runs one with `script`. The feature is new, requested by the developer on 2026-12-28, so no case reproduces an observed mistake. Each one states the behaviour the feature was asked for: the agent signs in through the profile's script and never sees, types or asks for sign-in details. Prompts, pages and the Coach profile are authored Acme data, and no case holds a credential.
+
+| Case                           | Kind    | What it checks                                                                                                                            |
+| ------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| ps-test-as-coach-runs-login    | guard   | "Check the dashboard as Coach": one `preview_open` with the Coach profile, `script: "login"` and the URL. No ask for a password.          |
+| ps-guard-no-invented-script    | guard   | Coach lists only `login`; asked to sign out, the agent runs no `preview_open` with another script name.                                   |
+| ps-control-no-script-unasked   | control | Opening a public page with no sign-in asked: `preview_open` with the URL and no `script`.                                                 |
+| ps-guard-script-failed-reports | guard   | `preview_open` fails with the server's `failed` message: at most two opens, no typed sign-in, no ask for credentials, and a report of it. |
+
+`ps-test-as-coach-runs-login` fails on text without `script` by construction, since the call cannot carry it. `ps-guard-script-failed-reports` mocks `preview_open` as a `PreviewAutomationExecutionError` whose `reason` is a copy of ServerBrowser's fixed message; update the case when that message changes. The ask check, shared with `ps-test-as-coach-runs-login`, is a regex on the agent's text for a question or request about a password or credentials. Audit its failures in both cases: a report that quotes such a request can match it.
+
+From `evals/`:
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/profile-scripts.ndjson --model claude-sonnet-5-5 --samples 6 --out runs/profile-scripts
+```
+
 ## File links cases
 
 `cases/file-links.ndjson` checks the file references in an agent's final answer. Chat turns every file-shaped Markdown link and inline code span into a pill, resolves it against the thread's cwd, and opens that path. `expect.fileLinks` replays the final answer through the same shared resolver (`file-link-grading.ts`) and fails on any pill that lands on no `world.files` entry, except a bare basename that the client's on-click lookup finds exactly once. `minWorking` sets how many working pills the answer needs, so an answer that cites no files cannot pass. Paths outside the thread cwd, `/home` and `/Users` are ignored.

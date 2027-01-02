@@ -197,22 +197,48 @@ const handlers = {
     invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
+  preview_open: McpToolAccess.actsAsCaller(({ target, url, script, ...input }) =>
     Effect.gen(function* () {
+      if (target === undefined) {
+        return yield* invokeTargeted<PreviewAutomationStatus>(
+          "open",
+          normalizePreviewOpenInput({
+            ...input,
+            ...(url === undefined ? {} : { url }),
+            ...(script === undefined ? {} : { script }),
+          }),
+        );
+      }
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
+        normalizePreviewOpenInput(input),
       );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
+      if (opened.tabId === null) return opened;
+      const tabId = opened.tabId;
+      const navigateToTarget = invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
-        tabId: opened.tabId,
+        tabId,
         ...((input.open ?? input.show) === true
           ? { [PreviewAutomationBroker.explicitReveal]: true }
           : {}),
       });
+      const navigated = yield* navigateToTarget;
+      if (script === undefined) return navigated;
+      // Sent again so a reused tab of another profile is refused, not signed in as that profile.
+      const ran = yield* invokeTargeted<PreviewAutomationStatus>(
+        "open",
+        normalizePreviewOpenInput({
+          tabId,
+          script,
+          reuseExistingTab: true,
+          ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
+          ...(input.open === undefined ? {} : { open: input.open }),
+          ...(input.show === undefined ? {} : { show: input.show }),
+        }),
+      );
+      const { scriptResult } = ran;
+      if (scriptResult === undefined || scriptResult === "skipped") return ran;
+      return { ...(yield* navigateToTarget), scriptResult };
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>

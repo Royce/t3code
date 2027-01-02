@@ -18,6 +18,8 @@ const BoundedUrl = Schema.String.check(Schema.isTrimmed())
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
+const SCRIPT_GUIDANCE =
+  "A name from the profile's `scripts` in preview_status, such as login. Runs it on the page with the profile's stored sign-in details: never ask for them or type them. A new tab needs `url` or `target`.";
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -68,6 +70,9 @@ export const PreviewAutomationProfile = Schema.Struct({
   id: BrowserProfileId,
   name: Schema.String,
   incognito: Schema.optional(Schema.Boolean),
+  scripts: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description: "Saved scripts, such as login. Run one with preview_open `script`.",
+  }),
 });
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 
@@ -143,6 +148,9 @@ export const PreviewAutomationStatus = Schema.Struct({
   ),
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
+  scriptResult: Schema.optional(Schema.Literals(["recorded", "replayed", "skipped"])).annotate({
+    description: "Set when preview_open ran `script`. skipped: its goal already held.",
+  }),
 });
 export type PreviewAutomationStatus = typeof PreviewAutomationStatus.Type;
 
@@ -176,6 +184,9 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   ),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
+  }),
+  script: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))).annotate({
+    description: SCRIPT_GUIDANCE,
   }),
 }).check(
   Schema.makeFilter(

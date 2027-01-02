@@ -1,6 +1,16 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
+import {
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_SCRIPT_MAX_COUNT,
+  BROWSER_PROFILE_SECRET_MAX_COUNT,
+  BROWSER_PROFILE_SECRET_VALUE_MAX_LENGTH,
+  BROWSER_PROFILE_SECRET_VALUE_MIN_LENGTH,
+  BrowserProfile,
+  BrowserProfileId,
+  BrowserProfileScript,
+  BrowserProfileSecretName,
+} from "./browserProfile.ts";
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
@@ -259,6 +269,34 @@ export const PreviewClearProfileInput = Schema.Struct({
 });
 export type PreviewClearProfileInput = typeof PreviewClearProfileInput.Type;
 
+export const PreviewGetProfileScriptsInput = Schema.Struct({ profileId: BrowserProfileId });
+/** Never carries a secret value. */
+export const PreviewProfileScripts = Schema.Struct({
+  profileId: BrowserProfileId,
+  secretNames: Schema.Array(BrowserProfileSecretName),
+  scripts: Schema.Array(BrowserProfileScript),
+});
+export type PreviewProfileScripts = typeof PreviewProfileScripts.Type;
+/** Replaces the profile's set. A secret without `value` keeps its stored value; a name left out is deleted. Empty arrays remove the profile's entry. */
+export const PreviewSaveProfileScriptsInput = Schema.Struct({
+  profileId: BrowserProfileId,
+  secrets: Schema.Array(
+    Schema.Struct({
+      name: BrowserProfileSecretName,
+      value: Schema.optional(
+        Schema.String.check(
+          Schema.isMinLength(BROWSER_PROFILE_SECRET_VALUE_MIN_LENGTH),
+          Schema.isMaxLength(BROWSER_PROFILE_SECRET_VALUE_MAX_LENGTH),
+        ),
+      ),
+    }),
+  ).check(Schema.isMaxLength(BROWSER_PROFILE_SECRET_MAX_COUNT)),
+  scripts: Schema.Array(BrowserProfileScript).check(
+    Schema.isMaxLength(BROWSER_PROFILE_SCRIPT_MAX_COUNT),
+  ),
+});
+export type PreviewSaveProfileScriptsInput = typeof PreviewSaveProfileScriptsInput.Type;
+
 export const PreviewListInput = Schema.Struct({
   threadId: ThreadId,
 });
@@ -427,6 +465,20 @@ export class PreviewClearProfileError extends Schema.TaggedError<PreviewClearPro
 ) {
   override get message() {
     return "The environment could not delete this browser profile's data.";
+  }
+}
+
+export class PreviewProfileScriptsError extends Schema.TaggedError<PreviewProfileScriptsError>()(
+  "PreviewProfileScriptsError",
+  {
+    reason: Schema.Literals(["storage", "secretValueMissing"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message() {
+    return this.reason === "secretValueMissing"
+      ? "A new secret needs a value."
+      : "The environment could not read or save this profile's scripts.";
   }
 }
 

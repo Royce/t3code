@@ -1439,6 +1439,13 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "browser-profiles",
   },
   {
+    id: "browser-profile-scripts",
+    title: msg("Browser profile scripts"),
+    to: "/settings/browser",
+    targetId: "browser-profiles",
+    searchTerms: [msg("login logout sign in password secret")],
+  },
+  {
     id: "browser-default-viewport",
     title: msg("Default browser viewport"),
     to: "/settings/browser",

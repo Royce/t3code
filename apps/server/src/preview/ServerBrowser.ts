@@ -87,6 +87,7 @@ import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as BrowserProfileScripts from "./BrowserProfileScripts.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -452,6 +453,7 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
+  scriptRunning: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -634,6 +636,7 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
+  const profileScripts = yield* BrowserProfileScripts.BrowserProfileScripts;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
@@ -1056,6 +1059,47 @@ const make = Effect.gen(function* () {
     return tab.desktopViewport;
   };
 
+  const scriptRefusal = (message: string) =>
+    new ServerBrowserPage.ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message,
+    });
+
+  const SCRIPT_FAILURE_MESSAGES: Record<
+    BrowserProfileScripts.BrowserProfileScriptRunError["reason"],
+    (script: string) => string
+  > = {
+    unknownScript: (script) => `This profile has no script named "${script}".`,
+    missingSecret: (script) =>
+      `Script "${script}" uses a secret that is not saved. The user sets it in Settings → Browser → Browser profiles.`,
+    recorderUnavailable: (script) =>
+      `Script "${script}" has not been recorded, and recording it needs Claude Code signed in on this environment. Tell the user.`,
+    failed: (script) =>
+      `Script "${script}" did not finish. Its steps, secrets or done condition may be wrong. Do not sign in another way or ask for credentials; tell the user to check Settings → Browser → Browser profiles.`,
+    timedOut: (script) => `Script "${script}" ran out of time. Tell the user.`,
+    storage: () => "The saved scripts could not be read.",
+  };
+
+  // An unviewed desktop tab is 0x0 until it paints; clicks then miss and a recording made that
+  // way never replays.
+  const ensureDesktopSized = async (tab: ServerTab) => {
+    if (!tab.desktop) return;
+    const until = performance.now() + 6_000;
+    while (!tab.closing && performance.now() < until) {
+      if ((await measureDesktopViewport(tab)) !== null) return;
+      // Unclipped, as proven on a never-painted tab. Raced: a minimized window never answers.
+      await Promise.race([
+        tab.cdp
+          .send("Page.captureScreenshot", { format: "jpeg", quality: 1 })
+          .catch(Function.constVoid),
+        new Promise((resolve) => setTimeout(resolve, 1_000)),
+      ]);
+      // The screenshot can reject at once on a surface with no size.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw scriptRefusal("The desktop tab has no size yet. Show the T3 Code window and try again.");
+  };
+
   const applyZoom = async (tab: ServerTab) => {
     if (tab.desktop) return;
     const layout = currentPageSize(tab);
@@ -1341,6 +1385,7 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
+      scriptRunning: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -1523,14 +1568,15 @@ const make = Effect.gen(function* () {
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
-      pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
-        method: request.method(),
-        status: null,
-        failed: true,
-        errorText,
-        timestamp: new Date().toISOString(),
-      });
+      if (!tab.scriptRunning)
+        pushBounded(tab.networkEntries, {
+          url: ServerBrowserPage.withoutDataPayload(request.url()),
+          method: request.method(),
+          status: null,
+          failed: true,
+          errorText,
+          timestamp: new Date().toISOString(),
+        });
       if (!isMainNavigation(request)) return;
       // Newer navigations own status; untracked initial popup requests yield to any tracked navigation.
       const generation = navigationGenerations.get(request) ?? 0;
@@ -1562,6 +1608,7 @@ const make = Effect.gen(function* () {
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
+      if (tab.scriptRunning) return;
       pushBounded(tab.networkEntries, {
         url: ServerBrowserPage.withoutDataPayload(response.url()),
         method: response.request().method(),
@@ -1571,6 +1618,7 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("console", (message) => {
+      if (tab.scriptRunning) return;
       pushBounded(tab.consoleEntries, {
         level: message.type(),
         text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
@@ -1579,6 +1627,7 @@ const make = Effect.gen(function* () {
     });
     // Playwright reports what a page throws and never catches here, not as a console message.
     page.on("pageerror", (error) => {
+      if (tab.scriptRunning) return;
       pushBounded(tab.consoleEntries, {
         level: "error",
         text: `Uncaught ${String(error)}`.slice(0, 2_000),
@@ -2320,14 +2369,18 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const profileStatus = () => {
+  const profileStatus = (scriptNames: ReadonlyMap<string, ReadonlyArray<string>>) => {
     const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
     return {
-      profiles: profiles.map((profile) => ({
-        id: profile.id,
-        name: profile.name,
-        ...(profile.kind === "incognito" ? { incognito: true } : {}),
-      })),
+      profiles: profiles.map((profile) => {
+        const scripts = scriptNames.get(profile.id);
+        return {
+          id: profile.id,
+          name: profile.name,
+          ...(profile.kind === "incognito" ? { incognito: true } : {}),
+          ...(scripts?.length ? { scripts } : {}),
+        };
+      }),
       ...(reportedProfiles ? { defaultProfileId: reportedProfiles.defaultProfileId } : {}),
     };
   };
@@ -2396,6 +2449,7 @@ const make = Effect.gen(function* () {
     agentSessionId?: string,
     explicitReveal = false,
   ): Promise<PreviewAutomationStatus> => {
+    const scriptNames = await runPromise(profileScripts.names);
     if (!tab) {
       return {
         available: true,
@@ -2404,7 +2458,7 @@ const make = Effect.gen(function* () {
         url: null,
         title: null,
         loading: false,
-        ...profileStatus(),
+        ...profileStatus(scriptNames),
       };
     }
     const loadError = loadErrorOf(tab);
@@ -2456,7 +2510,7 @@ const make = Effect.gen(function* () {
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
-      ...profileStatus(),
+      ...profileStatus(scriptNames),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
         path,
@@ -2641,7 +2695,8 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(Function.constVoid);
-          if (recording?.stopping) return;
+          // A stalled stop can outlast the pause's wait; a script's frames are dropped all the same.
+          if (recording?.stopping || tab.scriptRunning) return;
           const delivering = framesInFlight.size > 0;
           pendingFrame = {
             data: frame.data,
@@ -2732,6 +2787,18 @@ const make = Effect.gen(function* () {
             ? setRecordingScreencast(tab, recording, false)
             : undefined,
         ]);
+      }
+    });
+
+  // Nothing an agent can read may capture a script's typed secrets: buffers above, and through the
+  // capture lock snapshots, the recording and viewer frames.
+  const whileScriptRuns = <A>(tab: ServerTab, run: () => Promise<A>) =>
+    withScreencastsPaused(tab, async () => {
+      tab.scriptRunning = true;
+      try {
+        return await run();
+      } finally {
+        tab.scriptRunning = false;
       }
     });
 
@@ -3057,7 +3124,32 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
+        const script = open.script;
+        if (script !== undefined && !existing && url === undefined)
+          throw scriptRefusal("A new tab needs `url` or `target` to run a script.");
         const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const scriptProfileId = existing ? existing.profileId : profileId;
+        if (script !== undefined) {
+          if (scriptProfileId === undefined || scriptProfileId === INCOGNITO_BROWSER_PROFILE_ID)
+            throw scriptRefusal(
+              "This tab has no saved browser profile, so it has no scripts. Open a new tab with `profileId`.",
+            );
+          if (
+            existing &&
+            open.profileId !== undefined &&
+            resolveOpenProfile(open.profileId) !== scriptProfileId
+          )
+            throw scriptRefusal(
+              "This tab uses a different profile. Open a new tab with `reuseExistingTab=false` and `profileId`.",
+            );
+          const available = (await runPromise(profileScripts.names)).get(scriptProfileId) ?? [];
+          if (!available.includes(script))
+            throw scriptRefusal(
+              available.length === 0
+                ? "This profile has no scripts. The user adds them in Settings → Browser → Browser profiles."
+                : `This profile has no script named "${script}". Its scripts: ${available.join(", ")}.`,
+            );
+        }
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3116,6 +3208,35 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
+            let scriptResult: PreviewAutomationStatus["scriptResult"];
+            if (script !== undefined && scriptProfileId !== undefined) {
+              const startUrl = tab.page.url();
+              if (!/^https?:/.test(startUrl))
+                throw scriptRefusal("The tab is not on a web page. Pass `url`.");
+              await ensureDesktopSized(tab);
+              const ran = await whileScriptRuns(tab, async () => {
+                const result = await runPromise(
+                  profileScripts.run({ page: tab.page, profileId: scriptProfileId, script }).pipe(
+                    Effect.match({
+                      onSuccess: (outcome) => ({ outcome }),
+                      onFailure: ({ reason }) => ({ reason }),
+                    }),
+                  ),
+                );
+                // A failed sign-in can leave a typed secret in a field the agent's next snapshot would
+                // read. Through a blank page: a URL that differs only by its hash reloads nothing.
+                // If the way back fails, the tab stays blank.
+                if ("reason" in result) {
+                  await tab.page.goto("about:blank", { timeout: 5_000 }).catch(Function.constVoid);
+                  await tab.page.goto(startUrl, { timeout: 5_000 }).catch(Function.constVoid);
+                }
+                return result;
+              });
+              if ("reason" in ran) throw scriptRefusal(SCRIPT_FAILURE_MESSAGES[ran.reason](script));
+              scriptResult = ran.outcome;
+              if (scriptResult !== "skipped" && url)
+                await navigate(tab, url, "load", navigationTimeout);
+            }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
               await runPromise(
@@ -3148,7 +3269,10 @@ const make = Effect.gen(function* () {
                 tab.onViewerActive = null;
               }
             }
-            return statusWithTitle(tab, request.agentSessionId, reveal === true);
+            return {
+              ...(await statusWithTitle(tab, request.agentSessionId, reveal === true)),
+              ...(scriptResult ? { scriptResult } : {}),
+            };
           },
           deadlineMs,
         );
@@ -3264,6 +3388,9 @@ const make = Effect.gen(function* () {
     request: PreviewAutomationRequest,
     deadlineMs: number,
   ) => {
+    // Not BrowserControlInterrupted: its message never reaches the agent, only its reason does.
+    if (tab.scriptRunning)
+      throw scriptRefusal("A profile script is running in this tab. Try again when it finishes.");
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
@@ -4069,7 +4196,7 @@ const make = Effect.gen(function* () {
       }),
     );
     session.on("Page.screencastFrame", (frame) => {
-      if (viewerClosed || streamPaused) {
+      if (viewerClosed || streamPaused || tab.scriptRunning) {
         void session
           .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
           .catch(Function.constVoid);
@@ -4375,7 +4502,7 @@ const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: () => contexts.clearProfile(profileId),
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
-    });
+    }).pipe(Effect.andThen(profileScripts.dropRecordings(profileId)));
 
   return ServerBrowser.of({
     attachViewer,
